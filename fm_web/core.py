@@ -243,12 +243,24 @@ def search_language() -> str:
 
 
 def leadership_subject(query: str):
-    roles = r'(CEO|chief executive officer|president|chairperson|chairman|CTO|CFO)'
-    match = re.fullmatch(r'who is (?:the )?(?:current )?' + roles + r' (?:of|at) (.+?)\??', query.strip(), re.I)
+    roles = r'(chief executive officer|amministratore delegato|presidente|president|chairperson|chairman|CEO|CTO|CFO)'
+    text = query.strip().rstrip('?.!').strip()
+    if re.match(r"(?:what (?:is|are)|define|cos['’]è|definizione)\b", text, re.I) or text.lower().endswith((' definition', ' definizione')):
+        return None
+    patterns = [
+        r'who is (?:the )?(?:current )?' + roles + r' (?:of|at) (.+)',
+        r"chi (?:è|e|e') (?:il |la |l['’])?(?:attuale )?" + roles + r" (?:della |dello |del |di |dell['’])?(.+)",
+    ]
+    aliases = {'presidente': 'president', 'amministratore delegato': 'CEO'}
+    for pattern in patterns:
+        match = re.fullmatch(pattern, text, re.I)
+        if match:
+            return match[2].strip(), aliases.get(match[1].lower(), match[1])
+    match = re.fullmatch(r'(.+?)\s+' + roles, text, re.I)
     if match:
-        return match[2].rstrip('?.').strip(), match[1]
-    match = re.fullmatch(r'(.+?)\s+' + roles, query.strip(), re.I)
-    return (match[1], match[2]) if match else None
+        return match[1], aliases.get(match[2].lower(), match[2])
+    match = re.fullmatch(roles + r' (?:of |di |della |del )?(.+)', text, re.I)
+    return (match[2], aliases.get(match[1].lower(), match[1])) if match else None
 
 
 def entity_present(entity: str, text: str) -> bool:
@@ -275,10 +287,10 @@ def leadership_links(url: str, links: list[str]) -> list[str]:
         candidate = urljoin(url, href)
         p = urlsplit(candidate)
         if (p.scheme in ('http', 'https') and p.hostname == urlsplit(url).hostname
-                and re.search(r'/(?:about(?:-us)?|our-structure|leadership|team|company|governance)/?$', p.path)
-                and not p.query and candidate not in found):
+                and re.search(r'/(?:about(?:-us)?|our-structure|leadership|team|company|governance|organisation|organization|president|presidency)/?$', p.path)
+                and not p.query and not p.fragment and candidate not in found):
             found.append(candidate)
-    return sorted(found, key=lambda u: 0 if re.search('leadership|structure|governance', u) else 1)[:3]
+    return sorted(found, key=lambda u: 0 if re.search('president|presidency|leadership|structure|governance', u) else 1)[:3]
 
 
 def search(query: str, web: PublicWeb) -> list[dict]:
@@ -340,7 +352,7 @@ def wikipedia_search(query: str, web: PublicWeb) -> list[dict]:
 
 
 def relevance(result: dict, query: str) -> float:
-    stop = {"who", "is", "are", "of", "at", "current", "the", "and", "for", "can", "you", "look", "please", "what", "how", "much", "right", "now", "internet",
+    stop = {"chi", "il", "della", "del", "di", "who", "is", "are", "of", "at", "current", "the", "and", "for", "can", "you", "look", "please", "what", "how", "much", "right", "now", "internet",
             "una", "uno", "del", "della", "che", "per", "quanto", "costa", "prezzo", "price", "today", "oggi"}
     terms = set(re.findall(r"\w{3,}", search_query(query).lower())) - stop - {"definition", "definizione"}
     if not terms:
@@ -357,15 +369,25 @@ def relevance(result: dict, query: str) -> float:
 
 def excerpt(text: str, query: str, limit=1400) -> str:
     terms = set(re.findall(r"\w{3,}", query.lower()))
-    chunks = [text[i:i + 450] for i in range(0, len(text), 450)]
+    # Keep paragraph boundaries so a person's name is not detached from their role.
+    chunks = [line[i:i + 900] for line in text.splitlines() if line.strip()
+              for i in range(0, len(line), 900)]
     subject = leadership_subject(search_query(query))
     def chunk_score(chunk):
         score = sum(t in chunk.lower() for t in terms)
-        if subject and entity_present(subject[0], chunk) and role_present(subject[1], chunk):
-            score += 10
+        if subject and role_present(subject[1], chunk):
+            if entity_present(subject[0], chunk):
+                score += 10
+            if re.search(r'\b(?:current|incumbent|attuale)\b', chunk, re.I):
+                score += 40
+            elif re.match(r'\s*' + re.escape(subject[1]) + r'\s+[A-Z][\w-]+\s+[A-Z][\w-]+', chunk):
+                score += 25
+            elif re.search(r'\b(?:first|former|past|was|previous|primo|precedente)\b', chunk, re.I):
+                score -= 8
         return score
     ranked = sorted(enumerate(chunks), key=lambda x: (-chunk_score(x[1]), x[0]))
-    selection = "\n[…]\n".join(c for _, c in sorted(ranked[:3]))
+    selected = ranked[:3] if subject else sorted(ranked[:3])
+    selection = "\n[…]\n".join(c for _, c in selected)
     # For definitions, retain the introductory definition rather than only
     # passages debating the word "definition". Keep the original paragraph.
     focused = search_query(query)
@@ -391,6 +413,7 @@ class FM:
             "Distinguish search snippets from page evidence. Retrieval time is not publication time. "
             "Say when evidence is insufficient or contradictory. For prices separate size, refill, deposit, delivery and location. "
             "For definition questions, start with the standard introductory definition in the evidence, then add essential caveats. "
+            "For current office holders, use evidence explicitly identifying the current holder; distinguish past office holders and say when current status is unclear. "
             "Keep the answer concise. Never claim you browsed independently."
         )
         try:

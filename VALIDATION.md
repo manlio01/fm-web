@@ -125,3 +125,23 @@ English defaults avoid reliance on device locale, but cannot eliminate provider
 IP-based ranking. Mismatched declared HTML languages are excluded from search
 results; pages without language metadata remain a limitation. Brave parameters
 are covered by mocks, not a live API-key test.
+
+## Non-sticky native web routing and current-office excerpts (0.3.2)
+
+64 tests pass. Native/wrapped ordinary messages now always route through Apple's
+backend even with active sources. Web command turns and their assistant output
+(including `sources:` lists) are excluded from ordinary-chat input. Regression
+tests verify no search call or research-model call on this path.
+
+The FIFA reproduction exposed two independent retrieval failures: Italian questions
+were not normalized, and keyword ranking favored historical presidents over the
+current holder. Supported Italian and English leadership questions now share a
+query plan; paragraph-based excerpts favor explicit current-role statements and
+short office/name fields. Same-site discovery also recognizes nested president
+and organisation paths without following fragment-only links.
+
+Live `web: chi è il presidente fifa` returned Gianni Infantino with a citation to
+the retrieved Wikipedia FIFA page. Official FIFA pages were empty or lacked usable
+role text in this fetcher; this result is not claimed to be primary-source verified.
+The algorithm contains no hardcoded FIFA president name. Retrieval still depends on
+search provider quality and readable pages; this is not a general reliability guarantee.

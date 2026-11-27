@@ -88,3 +88,37 @@ class WrapperTests(unittest.TestCase):
         chat.respond({'messages': [{'role': 'user', 'content': 'web: gas prices'},
             {'role': 'assistant', 'content': 'SECRET evidence'}, {'role': 'user', 'content': 'Continue'}]})
         self.assertNotIn('SECRET', json.dumps(backend.respond.call_args.args[0]))
+
+    @patch('fm_web.core.search')
+    def test_plain_message_after_web_always_uses_apple_without_evidence(self, search):
+        backend = Mock()
+        backend.respond.return_value = 'Normal answer.'
+        chat = Conversation(self.path, chat_backend=backend)
+        from fm_web.core import Source
+        chat.app.sources = [Source('https://example.test', 'Example', 'SECRET_WEB', 'page', 'now')]
+        chat.user_fingerprints = []
+        response = chat.respond({'messages': [
+            {'role': 'system', 'content': 'Italian only'},
+            {'role': 'user', 'content': 'web: molecule'},
+            {'role': 'assistant', 'content': 'SECRET_WEB answer'},
+            {'role': 'user', 'content': 'sources:'},
+            {'role': 'assistant', 'content': 'SECRET_WEB source list'},
+            {'role': 'user', 'content': 'Tell me a joke'}]})
+        self.assertEqual(response, 'Normal answer.')
+        forwarded = backend.respond.call_args.args[0]
+        self.assertEqual([m['content'] for m in forwarded['messages']], ['Italian only', 'Tell me a joke'])
+        search.assert_not_called()
+
+    def test_active_sources_do_not_select_research_model_for_plain_chat(self):
+        backend = Mock()
+        backend.respond.return_value = 'Apple response.'
+        model = Mock()
+        chat = Conversation(self.path, model=model, chat_backend=backend)
+        chat.respond({'messages': [{'role': 'user', 'content': 'help:'}]})
+        from fm_web.core import Source
+        chat.app.sources = [Source('https://example.test', 'Example', 'PRIVATE_EVIDENCE', 'page', 'now')]
+        chat.respond({'messages': [{'role': 'user', 'content': 'help:'}, {'role': 'assistant', 'content': 'Help'},
+                                  {'role': 'user', 'content': 'Say hello'}]})
+        backend.respond.assert_called_once()
+        model.respond.assert_not_called()
+        self.assertNotIn('PRIVATE_EVIDENCE', json.dumps(backend.respond.call_args.args[0]))

@@ -39,7 +39,7 @@ unblock: DOMAIN|URL — remove a rule
 new: — clear the provider conversation
 help: — show these commands
 Send ONE command per message; wait for the answer before sending the next.
-Ordinary messages discuss current evidence without a new search.
+Ordinary messages use Apple chat without web evidence. Use web: for each new web question.
 """
 
 
@@ -100,13 +100,17 @@ class Conversation:
                 if command in {'web', 'read', 'block', 'ignore', 'new', 'retry'}:
                     self.reset_user_count = len(users)
             try:
-                if self.chat_backend is not None and not is_command and not self.app.sources:
+                if self.chat_backend is not None and not is_command:
                     kept = []
                     user_number = 0
+                    command_turn = False
                     for message in messages:
                         if message.get('role') == 'user':
                             user_number += 1
-                        if message.get('role') in ('system', 'developer') or user_number > self.reset_user_count:
+                            text = message_text(message.get('content')).strip()
+                            name, colon, _ = text.partition(':')
+                            command_turn = bool(colon and name.lower() in COMMANDS)
+                        if message.get('role') in ('system', 'developer') or (user_number > self.reset_user_count and not command_turn):
                             kept.append(message)
                     forwarded = dict(payload, messages=kept)
                     if on_delta is not None:

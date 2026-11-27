@@ -63,10 +63,13 @@ providers or non-system models are honored the same way. Native in-chat model
 switching and tool changes retain the limitations described below. Token counters
 are not authoritative even though ordinary answer text streams.
 
-After a web query, follow-up messages use the bounded evidence-aware companion
-path (currently English). `new:` clears that evidence and returns to ordinary
-conversation. Blocking or ignoring a source discards earlier conversation evidence;
-full transcript forwarding must not reintroduce it.
+**Web mode is not sticky.** In native/wrapped `fm chat`, every ordinary message
+uses Apple's normal model path, even immediately after a web query. Prior web
+command turns and their source-bearing answers are not replayed into ordinary
+chat. Use `web:` for each web question; `sources:` still shows the last collected
+sources and `retry:` repeats that research. These explicit commands are exceptions
+to ordinary chat, not an automatic mode switch. `new:` clears research state.
+Blocking/ignoring sources also discards earlier evidence.
 
 To bypass the wrapper at any time:
 
@@ -105,8 +108,9 @@ blocked:
 ```
 
 All source controls below have colon equivalents (`ignore:`, `unblock:`, `new:`).
-Use Apple's `/quit` to exit. Ordinary messages discuss current evidence without
-performing a new search. Natural-language web detection is not implemented.
+Use Apple's `/quit` to exit. Ordinary messages use Apple without web evidence;
+only explicit web commands use the research path. Natural-language web detection
+is not implemented.
 
 To start the components separately:
 
@@ -125,9 +129,10 @@ independent conversations. Do not set this provider as `fm`'s global default;
 the launcher rejects an existing default external provider to avoid accidental
 recursion or cloud routing. It never resets user configuration automatically.
 
-For ordinary text chat, the provider forwards the full client transcript and
-system/developer instructions to Apple's private local server. Once web research
-has been used, the evidence-aware path owns a short in-memory conversation. Source
+For ordinary text chat, the provider forwards client messages and system/developer
+instructions to Apple's private local server. After web commands, research-bearing
+turns are excluded from that forwarded transcript. The explicit research path owns
+a separate short in-memory conversation. Source
 blocks, exclusions and resets discard earlier research-bearing transcript content.
 Restarting the provider does **not** restore research context from old assistant
 messages: start a fresh `web:` or `read:` request.
@@ -152,8 +157,8 @@ with our provider can switch to `/model system` but cannot switch back to
 The provider must currently be selected at startup, using the optional wrapper,
 `native`, or the command printed by `serve`. Neither path installs a native plugin or modifies Apple's
 binary. Once connected, normal messages do not search the web; `web:` and `read:`
-explicitly request network access. Follow-up messages can still use previously
-retrieved evidence. There is no dedicated `web on/off` switch yet.
+explicitly request network access. Ordinary messages do not use the previously retrieved evidence. No dedicated
+`web on/off` switch is needed.
 
 ## Standalone companion example
 
@@ -210,8 +215,9 @@ python3 -m fm_web block example.com
 python3 -m fm_web blocked
 ```
 
-Inside chat: `/read URL`, `/new`, `/help`, `/quit`. Ordinary messages discuss the
-current evidence without performing a new search. Use `/web` for fresh research.
+Inside the legacy standalone companion: `/read URL`, `/new`, `/help`, `/quit`.
+Its ordinary messages discuss current evidence without performing a new search;
+this differs from native/wrapped `fm chat`, where ordinary messages always use Apple. Use `/web` for fresh research.
 Natural-language commands such as “block source two” are **not implemented**;
 use the explicit commands above.
 
@@ -239,13 +245,14 @@ FM_WEB_SEARCH_LANGUAGE=it fm chat
 This setting also selects the Wikipedia recovery edition. It does not translate
 your question. To return to the default, unset `FM_WEB_SEARCH_LANGUAGE` and restart.
 
-For English leadership questions such as `Who is the CEO of OpenAI?`, the search
+For supported English and Italian leadership questions such as `Who is the CEO of OpenAI?`, the search
 keeps the organization in focus (`OpenAI CEO`) and rejects generic CEO definitions.
 Entity-matching domains receive a ranking preference; this is a discovery heuristic,
 not proof of ownership or trustworthiness. The retriever can follow a few same-site
 About/Leadership/Structure links, within the shared eight-fetch budget and subject
 to all source blocks. Only pages mentioning both the organization and role become
-evidence. The behavior applies to other organizations and supported leadership
+evidence. Excerpt selection retains paragraph boundaries and prioritizes explicit
+current-office statements and short role/name fields over historical accounts. The behavior applies to other organizations and supported leadership
 roles, not a hardcoded list of people or answers.
 
 These checks are lexical, not a semantic fact-check. Current-role answers can still

@@ -78,3 +78,26 @@ class SearchQualityTests(unittest.TestCase):
         fact = 'Example Labs CEO is Jane Example.'
         text = generic + '\n' + fact + '\n' + ('Navigation ' * 100)
         self.assertIn(fact, excerpt(text, 'Example Labs CEO'))
+
+    def test_italian_and_english_role_questions_share_a_plan(self):
+        for question in ['chi è il presidente fifa', 'Chi è il presidente della FIFA?', 'Who is the president of FIFA?', 'presidente FIFA']:
+            self.assertEqual(search_query(question).lower(), 'fifa president')
+        self.assertEqual(search_query('Chi è il presidente di Example Union?'), 'Example Union president')
+        self.assertEqual(search_query("Chi è l'amministratore delegato di Example Labs?"), 'Example Labs CEO')
+
+    def test_nested_president_and_organisation_discovery(self):
+        links = ['/organisation', '/organisation/president', '/about-fifa/presidency', 'https://other.test/president']
+        found = leadership_links('https://inside.example.test/', links)
+        self.assertEqual(len(found), 3)
+        self.assertIn('https://inside.example.test/organisation/president', found)
+        self.assertNotIn('https://other.test/president', found)
+
+    def test_current_office_holder_is_not_lost_to_historical_keyword_matches(self):
+        body = ('The first president of Example Union was Old Person in 1906.\n' * 30
+                + 'President Current Person\n'
+                + 'Current Person is the current president, elected by Example Union in 2020.\n'
+                + 'Former Example Union president Old Person resigned.\n' * 30)
+        selected = excerpt(body, 'Example Union president')
+        self.assertIn('Current Person is the current president', selected)
+        self.assertTrue(selected.startswith('Current Person is the current president'))
+        self.assertLessEqual(len(selected), 1400)
