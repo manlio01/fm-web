@@ -41,7 +41,7 @@ response before sending the next. Do not paste the whole example as one message:
 
 ```text
 help:
-web: "bombola" "GPL" "10 kg" prezzo
+web: What is a molecule? Give a clear definition.
 sources:
 block: 1
 retry:
@@ -86,12 +86,25 @@ is **not token-by-token streaming**, and token counts displayed by `fm chat` are
 not authoritative. Closing/cancelling a client does not immediately cancel an
 already running model call; it may finish before the next request is handled.
 
+## Can I enable this inside an already running `fm chat`?
+
+In the tested Apple CLI, `/model` lists only `system` and `pcc`. Switching to
+`/model fm-web` from a plain chat reports an unknown model. Even a chat launched
+with our provider can switch to `/model system` but cannot switch back to
+`fm-web` through that command. Do not use `/model` as a two-way web toggle.
+
+The provider must currently be selected at startup, using `native` or the command
+printed by `serve`. Neither path installs a native plugin or modifies Apple's
+binary. Once connected, normal messages do not search the web; `web:` and `read:`
+explicitly request network access. Follow-up messages can still use previously
+retrieved evidence. There is no dedicated `web on/off` switch yet.
+
 ## Standalone companion example
 
 Run `python3 -m fm_web chat` to use the original standalone interface.
 
 ```text
-/web "bombola" "GPL" "10 kg" prezzo
+/web What is a molecule? Give a clear definition.
 /sources
 /block 2
 /retry
@@ -103,10 +116,9 @@ The model answers in English and is instructed to attach `[1]`, `[2]`, etc. to
 claims. The application prints the corresponding real retrieved URLs and access
 timestamps. Retrieval time is **not** the page's publication date.
 
-Use specific search terms; quotes can substantially improve the free search
-backend's relevance. For gas prices, ask separately about cylinder capacity,
-refills, cylinder deposits, delivery and location. A retailer's offer is not a
-national average.
+Ask a focused question and use the source links to check the answer. A request
+for authoritative sources does not guarantee that every result is a primary
+source; encyclopedic recovery is explicitly labelled.
 
 ## Source controls
 
