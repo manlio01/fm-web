@@ -16,7 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, asdict
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qs, urljoin
+from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qs, urljoin, quote
 
 
 class UserError(Exception):
@@ -260,10 +260,32 @@ def search(query: str, web: PublicWeb) -> list[dict]:
     return parser.results
 
 
+def search_query(question: str) -> str:
+    """Separate common answer-format instructions without dropping extra questions."""
+    focus = re.split(r"(?<=[?.!])\s+(?=(?:give|explain|answer|respond|use|provide|include|rispondi|spiega|usa|fornisci)\b)",
+                     question.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    definition = re.fullmatch(r"what is\s+(?:a|an)\s+([^?]+?)\??", focus, flags=re.IGNORECASE)
+    if definition:
+        return definition[1].rstrip('?.') + ' definition'
+    return focus
+
+
+def wikipedia_search(query: str, web: PublicWeb) -> list[dict]:
+    """Explicitly labelled encyclopedic recovery, never a primary-source claim."""
+    _, body, _ = web.get('https://en.wikipedia.org/w/api.php?' + urlencode({
+        'action': 'query', 'list': 'search', 'srsearch': query, 'format': 'json', 'srlimit': 8}))
+    try:
+        rows = json.loads(body)['query']['search']
+        return [{'url': 'https://en.wikipedia.org/wiki/' + quote(row['title'].replace(' ', '_'), safe=''),
+                 'title': row['title'], 'snippet': row.get('snippet', '')} for row in rows]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise UserError('Invalid Wikipedia search response.') from exc
+
+
 def relevance(result: dict, query: str) -> float:
     stop = {"the", "and", "for", "can", "you", "look", "please", "what", "how", "much", "right", "now", "internet",
             "una", "uno", "del", "della", "che", "per", "quanto", "costa", "prezzo", "price", "today", "oggi"}
-    terms = set(re.findall(r"\w{3,}", query.lower())) - stop
+    terms = set(re.findall(r"\w{3,}", search_query(query).lower())) - stop - {"definition", "definizione"}
     if not terms:
         return 1.0
     text = (result.get("title", "") + " " + result.get("snippet", "") + " " + result.get("url", "")).lower()
@@ -274,7 +296,18 @@ def excerpt(text: str, query: str, limit=1400) -> str:
     terms = set(re.findall(r"\w{3,}", query.lower()))
     chunks = [text[i:i + 450] for i in range(0, len(text), 450)]
     ranked = sorted(enumerate(chunks), key=lambda x: (-sum(t in x[1].lower() for t in terms), x[0]))
-    return "\n[…]\n".join(c for _, c in sorted(ranked[:3]))[:limit]
+    selection = "\n[…]\n".join(c for _, c in sorted(ranked[:3]))
+    # For definitions, retain the introductory definition rather than only
+    # passages debating the word "definition". Keep the original paragraph.
+    focused = search_query(query)
+    if focused.lower().endswith(' definition'):
+        topic = focused[:-len(' definition')].strip().strip('"')
+        pattern = r"^(?:a |an |the )?" + re.escape(topic) + r"\s+(?:is|are|refers to|means)\b"
+        for paragraph in text.splitlines():
+            if re.search(pattern, paragraph.strip(), re.IGNORECASE):
+                selection = paragraph[:800] + "\n[…]\n" + selection
+                break
+    return selection[:limit]
 
 
 class FM:
@@ -288,6 +321,7 @@ class FM:
             "Use only existing source numbers. Do not invent URLs, prices or dates. "
             "Distinguish search snippets from page evidence. Retrieval time is not publication time. "
             "Say when evidence is insufficient or contradictory. For prices separate size, refill, deposit, delivery and location. "
+            "For definition questions, start with the standard introductory definition in the evidence, then add essential caveats. "
             "Keep the answer concise. Never claim you browsed independently."
         )
         try:
@@ -347,11 +381,24 @@ class Companion:
         self.notices.clear()
         self.last_query, self.last_kind = query, "read" if direct else "web"
         web = PublicWeb(self.policy, self.temporary)
-        results = [{"url": query, "title": query, "snippet": ""}] if direct else search(query, web)
+        focused_query = query if direct else search_query(query)
+        if focused_query != query:
+            self.notices.append(f"Search query: {focused_query}")
+        results = [{"url": query, "title": query, "snippet": ""}] if direct else search(focused_query, web)
         total_results = len(results)
         if not direct:
-            results = sorted(results, key=lambda r: relevance(r, query), reverse=True)
-            results = [r for r in results if relevance(r, query) >= 0.3]
+            results = sorted(results, key=lambda r: relevance(r, focused_query), reverse=True)
+            results = [r for r in results if relevance(r, focused_query) >= 0.3]
+            if (not results and not os.environ.get("BRAVE_SEARCH_API_KEY")
+                    and os.environ.get("FM_WEB_WIKIPEDIA_FALLBACK", "1") != "0"):
+                self.notices.append("The free search provider returned no relevant results. Trying Wikipedia (encyclopedic sources, not primary scientific sources).")
+                try:
+                    recovery = wikipedia_search(focused_query, web)
+                    total_results += len(recovery)
+                    results = sorted((r for r in recovery if relevance(r, focused_query) >= 0.3),
+                                     key=lambda r: relevance(r, focused_query), reverse=True)
+                except (UserError, OSError, http.client.HTTPException) as exc:
+                    self.notices.append("Wikipedia recovery failed: " + clean(str(exc)))
         relevant_results = len(results)
         candidates = []
         blocked = 0
@@ -380,7 +427,7 @@ class Companion:
                     body = parser.text()
                 if not body.strip():
                     raise UserError("Empty page.")
-                text, mode, url = excerpt(body, query), "page excerpt", final
+                text, mode, url = excerpt(body, focused_query), "page excerpt", final
             except (UserError, OSError, http.client.HTTPException) as exc:
                 # Do not fall back to a snippet after a failed/blocked redirect:
                 # it could retain evidence from an excluded destination.

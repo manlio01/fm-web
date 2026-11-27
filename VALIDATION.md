@@ -63,3 +63,21 @@ one command per message. Both single-line and multiline pasted examples are
 covered. Failed research now includes filter counts and page retrieval errors.
 Blocked candidates no longer consume the eight-page fetch budget. Native command
 hints use colon syntax without rewriting source URLs.
+
+## Natural-language definition search (0.2.2)
+
+42 tests pass. The exact reported molecule question is covered: answer-format
+instructions are separated from the search query while the original question
+still reaches the model. Definition excerpts retain an introductory definition.
+
+Live Bing RSS searches returned unrelated Roblox/MotoGP pages for the full prompt
+and unrelated results for shortened English queries. The relevance filter correctly
+rejected those pages. A labelled Wikipedia recovery path now handles free-provider
+results with no relevant candidates. It can be disabled and respects domain/page
+blocks; it does not claim Wikipedia is a primary scientific source.
+
+The original `web: What is a molecule? Give a clear definition using authoritative
+scientific sources.` was then run through Conversation with the real local model.
+It returned a definition beginning with two or more chemically bonded atoms, with
+numbered Wikipedia citations and an explicit recovery notice. Answer quality still
+varies; the model can add more caveats than a beginner needs. No Brave key was used.

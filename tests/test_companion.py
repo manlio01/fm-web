@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fm_web.core import (Policy, Companion, Source, PublicWeb, UserError,
-                         matches, normalize_url, PageText, SearchHTML, FM, search, relevance)
+                         matches, normalize_url, PageText, SearchHTML, FM, search, relevance, search_query, excerpt)
 from fm_web.cli import dispatch, main
 
 
@@ -18,6 +18,9 @@ class Tests(unittest.TestCase):
         self.model = Mock()
         self.model.respond.return_value = 'A refill is €25 [1].'
         self.app = Companion(self.policy, self.model)
+        recovery = patch('fm_web.core.wikipedia_search', return_value=[])
+        self.recovery = recovery.start()
+        self.addCleanup(recovery.stop)
 
     def source(self, host='shop.example.com'):
         return Source('https://' + host + '/gas', 'Gas', 'Refill €25', 'page excerpt', '2026-11-27')
@@ -199,6 +202,53 @@ class Tests(unittest.TestCase):
             self.app.research('bombola GPL')
         self.assertIn('passed relevance filter: 0', str(caught.exception))
         get.assert_not_called()
+
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_molecule_question_uses_focused_query_keeps_instructions(self, get, search):
+        question = 'What is a molecule? Give a clear definition using authoritative scientific sources.'
+        search.return_value = [dict(url='https://science.test/molecule', title='Molecule', snippet='Atoms bonded together')]
+        get.return_value = ('https://science.test/molecule', 'A molecule contains bonded atoms.', 'text/plain')
+        self.app.research(question)
+        self.assertEqual(search.call_args.args[0], 'molecule definition')
+        self.assertEqual(json.loads(self.model.respond.call_args.args[0])['question'], question)
+        self.recovery.assert_not_called()
+
+    @patch.dict('os.environ', {'BRAVE_SEARCH_API_KEY': '', 'FM_WEB_WIKIPEDIA_FALLBACK': '1'})
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_unrelated_results_use_labelled_recovery_with_blocks(self, get, search):
+        search.return_value = [dict(url='https://games.test/roblox', title='Roblox')]
+        self.recovery.return_value = [dict(url='https://en.wikipedia.org/wiki/Molecule', title='Molecule')]
+        get.return_value = ('https://en.wikipedia.org/wiki/Molecule', 'Bonded atoms.', 'text/plain')
+        self.app.research('What is a molecule?')
+        self.assertTrue(any('not primary' in n for n in self.app.notices))
+        self.policy.change('wikipedia.org', True)
+        get.reset_mock()
+        with self.assertRaises(UserError):
+            self.app.research('What is a molecule?')
+        get.assert_not_called()
+
+    @patch.dict('os.environ', {'FM_WEB_WIKIPEDIA_FALLBACK': '0'})
+    @patch('fm_web.core.search', return_value=[])
+    def test_recovery_can_be_disabled(self, search):
+        with self.assertRaises(UserError):
+            self.app.research('molecule')
+        self.recovery.assert_not_called()
+
+    def test_query_preparation_preserves_followup_questions_and_quotes(self):
+        self.assertIn('How does it form?', search_query('What is a molecule? How does it form?'))
+        self.assertEqual(search_query('"bombola" "GPL" "10 kg" prezzo'), '"bombola" "GPL" "10 kg" prezzo')
+        self.assertEqual(search_query('What is a molecule? Explain simply.'), 'molecule definition')
+
+    def test_definition_excerpt_keeps_introductory_paragraph(self):
+        intro = 'A molecule is a group of two or more atoms held together by chemical bonds.'
+        body = 'Navigation ' * 100 + '\n' + intro + '\n' + ('Molecule definition debate and definition history. ' * 100)
+        self.assertTrue(excerpt(body, 'molecule definition').startswith(intro))
+        self.assertLessEqual(len(excerpt(body, 'molecule definition')), 1400)
+
+    def test_price_question_is_not_rewritten_as_definition(self):
+        self.assertEqual(search_query('What is the current gas price?'), 'What is the current gas price?')
 
 
 if __name__ == '__main__':

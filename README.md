@@ -167,8 +167,19 @@ this takes precedence over the free providers. Obtain your own key from
 apply. The Brave integration has unit coverage but has not been tested with a
 live key in this prototype.
 
-There is no silent fallback between providers. If search fails, use `/read URL`
-or try again. The app never invents a successful search.
+When a free search returns results but none pass the relevance filter, the app
+tries Wikipedia's public search API and **reports that recovery in Retrieval
+notes**. These are encyclopedic sources, not primary scientific sources. The
+original question and requested answer style are preserved for the model; common
+formatting instructions are separated from the search query. For example,
+`What is a molecule? Give a clear definition using authoritative scientific sources.`
+searches for `molecule definition`.
+
+Set `FM_WEB_WIKIPEDIA_FALLBACK=0` to disable this recovery. It is not used with a
+Brave API key. The same domain/page blocks apply to Wikipedia and its API. This is
+a limited recovery path, not a general replacement for a reliable search API;
+network failures or CAPTCHAs can still stop a search. Use `/read URL` when you have
+a specific primary source. The app never invents a successful search.
 
 ## Evidence quality and limitations
 
@@ -194,7 +205,8 @@ or try again. The app never invents a successful search.
 ## Privacy and network behavior
 
 Inference runs locally through `fm respond --model system`. Search queries are
-sent to the selected search provider; selected websites receive page requests and
+sent to the selected search provider and, if the free-provider relevance recovery
+is triggered, to Wikipedia; selected websites receive page requests and
 your network IP. The local model itself does not receive a browser or shell tool.
 No analytics or conversation upload is implemented. Your terminal/shell may retain
 output or command history independently of this application.
