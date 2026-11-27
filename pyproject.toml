@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fm-web-companion"
-version = "0.2.2"
+version = "0.3.0"
 description = "Web answers with sources and persistent source controls for Apple's fm CLI"
 readme = "README.md"
 requires-python = ">=3.10"

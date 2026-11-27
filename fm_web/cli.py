@@ -85,8 +85,18 @@ def main(argv=None):
     for name in ('serve', 'native'):
         p = subs.add_parser(name, help='Start the local provider' if name == 'serve' else 'Launch native fm chat with web support')
         p.add_argument('--port', type=int, default=0, help='Loopback port; default: automatically chosen')
+    for name in ('install-wrapper', 'uninstall-wrapper'):
+        p = subs.add_parser(name, help='Install/remove the opt-in fm command wrapper')
+        p.add_argument('--bin-dir', type=Path, default=Path('~/.local/bin').expanduser())
     args = parser.parse_args(argv)
     try:
+        if args.command in ('install-wrapper', 'uninstall-wrapper'):
+            from .wrapper import install, uninstall
+            path = (install if args.command == 'install-wrapper' else uninstall)(args.bin_dir)
+            print(f"{args.command}: {path}")
+            if args.command == 'install-wrapper':
+                print(f"Put {path.parent} before /usr/bin in PATH, then open a new terminal (or run rehash).")
+            return 0
         if args.command in ('serve', 'native'):
             from .provider import run_provider
             if not 0 <= args.port <= 65535:
@@ -97,7 +107,7 @@ def main(argv=None):
             cmd = "web" if args.command == "ask" else args.command
             print(clean(dispatch(app, "/" + cmd + " " + " ".join(getattr(args, "text", [])))))
             return 0
-        print("fm-web 0.2 • local Apple model + explicit web research\n" + HELP)
+        print("fm-web 0.3 • local Apple model + explicit web research\n" + HELP)
         print("Web queries go to Bing by default (DuckDuckGo/Brave are configurable). No chat history is saved.\n")
         while True:
             try:

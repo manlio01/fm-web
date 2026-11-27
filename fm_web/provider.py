@@ -54,13 +54,15 @@ def message_text(content):
 
 
 class Conversation:
-    def __init__(self, directory: Path, model=None):
+    def __init__(self, directory: Path, model=None, chat_backend=None):
         self.app = Companion(Policy(directory), model)
         self.directory = directory
         self.user_fingerprints = []
         self.lock = threading.Lock()
+        self.chat_backend = chat_backend
+        self.reset_user_count = 0
 
-    def respond(self, payload):
+    def respond(self, payload, on_delta=None):
         from .cli import dispatch
         messages = payload.get('messages')
         if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
@@ -69,26 +71,47 @@ class Conversation:
             raise UserError('The final message must be a user message.')
         users = [message_text(m.get('content')) for m in messages if m.get('role') == 'user']
         question = users[-1].strip()
-        if not question or len(question) > 2000:
-            raise UserError('Use a nonempty message below 2,000 characters.')
+        if not question:
+            raise UserError('Use a nonempty message.')
         fingerprints = [hashlib.sha256(t.encode()).hexdigest() for t in users]
         with self.lock:
             # New native chat / changed transcript: discard the old session. Do
             # not import assistant messages, even when resuming a saved fm chat.
             if fingerprints[:-1] != self.user_fingerprints:
                 self.app = Companion(Policy(self.directory), self.app.model)
+                self.reset_user_count = 0
+                # Resumed transcripts must not replay evidence from old research.
+                for index, text in enumerate(users[:-1], 1):
+                    if text.partition(':')[0].lower() in {'web', 'read', 'block', 'ignore', 'new', 'retry'}:
+                        self.reset_user_count = index
             policy = Policy(self.directory)
             if policy.blocked != self.app.policy.blocked:
                 self.app.invalidate()
+                self.reset_user_count = len(users) - 1
             self.app.policy = policy
             self.user_fingerprints = fingerprints
             command, sep, argument = question.partition(':')
+            is_command = bool(sep and command.lower() in COMMANDS)
             if sep and command.lower() in COMMANDS:
                 command = command.lower()
                 if command == 'help':
                     return PROVIDER_HELP
                 question = '/' + command + ' ' + argument.strip()
+                if command in {'web', 'read', 'block', 'ignore', 'new', 'retry'}:
+                    self.reset_user_count = len(users)
             try:
+                if self.chat_backend is not None and not is_command and not self.app.sources:
+                    kept = []
+                    user_number = 0
+                    for message in messages:
+                        if message.get('role') == 'user':
+                            user_number += 1
+                        if message.get('role') in ('system', 'developer') or user_number > self.reset_user_count:
+                            kept.append(message)
+                    forwarded = dict(payload, messages=kept)
+                    if on_delta is not None:
+                        return clean(self.chat_backend.respond(forwarded, on_delta=on_delta))
+                    return clean(self.chat_backend.respond(forwarded))
                 return native_commands(clean(dispatch(self.app, question)))
             except (UserError, OSError, http.client.HTTPException) as exc:
                 return 'fm-web: ' + native_commands(clean(str(exc)))
@@ -98,9 +121,9 @@ class ProviderServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, directory, port=0, model=None):
+    def __init__(self, directory, port=0, model=None, chat_backend=None):
         self.token = secrets.token_urlsafe(32)
-        self.conversation = Conversation(directory, model)
+        self.conversation = Conversation(directory, model, chat_backend)
         super().__init__(('127.0.0.1', port), Handler)
 
     @property
@@ -179,9 +202,10 @@ class Handler(BaseHTTPRequestHandler):
         output = queue.Queue()
         def generate():
             try:
-                output.put(self.server.conversation.respond(payload))
+                answer = self.server.conversation.respond(payload, on_delta=lambda text: output.put(('delta', text)))
+                output.put(('done', answer))
             except Exception as exc:
-                output.put('fm-web: ' + (clean(str(exc)) if isinstance(exc, UserError) else 'Provider failed; try again.'))
+                output.put(('error', 'fm-web: ' + (clean(str(exc)) if isinstance(exc, UserError) else 'Provider failed; try again.')))
         threading.Thread(target=generate, daemon=True).start()
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -197,22 +221,28 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(('data: ' + json.dumps(data) + '\n\n').encode())
             self.wfile.flush()
         event({'role': 'assistant', 'content': ''})
+        streamed = False
         while True:
             try:
-                answer = output.get(timeout=5)
+                kind, answer = output.get(timeout=5)
+                if kind == 'delta':
+                    event({'content': clean(answer)})
+                    streamed = True
+                    continue
+                if not streamed or kind == 'error':
+                    event({'content': answer})
                 break
             except queue.Empty:
                 self.wfile.write(b': working\n\n')
                 self.wfile.flush()
-        # fm respond is buffered. SSE compatibility does not imply token streaming.
-        event({'content': answer})
+        # Ordinary chat streams Apple deltas; web research remains buffered.
         event({}, 'stop')
         self.wfile.write(b'data: [DONE]\n\n')
         self.wfile.flush()
 
 
 def check_backend():
-    binary = shutil.which('fm')
+    binary = '/usr/bin/fm' if Path('/usr/bin/fm').is_file() else shutil.which('fm')
     if not binary:
         raise UserError("Apple's fm CLI was not found.")
     # A default external provider can cause recursion or send local evidence to
@@ -223,15 +253,16 @@ def check_backend():
     return binary
 
 
-def run_provider(directory: Path, port=0, native=False):
+def run_provider(directory: Path, port=0, native=False, chat_args=()):
     binary = check_backend()
-    with ProviderServer(directory, port) as server:
+    from .backend import AppleBackend
+    with AppleBackend() as backend, ProviderServer(directory, port, chat_backend=backend) as server:
         if native:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             print('Opening native fm chat with local web support. Type help: for commands.', flush=True)
             try:
-                return subprocess.call([binary, 'chat', '--model', 'fm-web', '--model-provider', server.base_url,
+                return subprocess.call([binary, 'chat', *chat_args, '--model', 'fm-web', '--model-provider', server.base_url,
                     '--model-provider-header', 'Authorization: Bearer ' + server.token])
             except KeyboardInterrupt:
                 return 130

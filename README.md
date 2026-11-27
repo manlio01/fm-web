@@ -30,6 +30,62 @@ python3 -m venv .venv
 
 No package has been published to PyPI. The commands above install this local checkout.
 
+## Optional: keep typing `fm chat`
+
+Install the opt-in command wrapper from this checkout:
+
+```sh
+python3 -m fm_web install-wrapper
+export PATH="$HOME/.local/bin:$PATH"
+rehash
+fm chat
+```
+
+The default destination is `~/.local/bin/fm`. Put that directory before `/usr/bin`
+in your shell's PATH for future terminals. Alternatively, choose a writable
+**existing PATH directory** with `--bin-dir /path/to/bin`; the installer refuses to
+overwrite any existing file or symlink. It does not edit shell configuration or
+modify `/usr/bin/fm`.
+
+The wrapper intercepts ordinary text `fm chat`, starts the private Apple model
+backend and local provider, and opens Apple's original chat UI. Other commands
+(`fm models`, `fm respond`, etc.) are executed by `/usr/bin/fm` with the original
+arguments. Ordinary conversations preserve their messages and system instructions,
+use the user's language, and stream through the local Apple model server. There
+is no web search unless you use `web:` or `read:`.
+
+This remains experimental, not a byte-for-byte replacement for every Apple CLI
+feature. Chat options currently supported by the wrapper are `--instructions`/`-i`,
+`--ax-screen-reader`, and `--no-ax-screen-reader`. Other options, including explicit
+models/providers, `--resume`, `--continue`, and `--tool`, go directly to Apple with
+a short notice that web commands are unavailable. Existing default external
+providers or non-system models are honored the same way. Native in-chat model
+switching and tool changes retain the limitations described below. Token counters
+are not authoritative even though ordinary answer text streams.
+
+After a web query, follow-up messages use the bounded evidence-aware companion
+path (currently English). `new:` clears that evidence and returns to ordinary
+conversation. Blocking or ignoring a source discards earlier conversation evidence;
+full transcript forwarding must not reintroduce it.
+
+To bypass the wrapper at any time:
+
+```sh
+/usr/bin/fm chat
+```
+
+To uninstall (use the same `--bin-dir` if you chose a custom destination):
+
+```sh
+python3 -m fm_web uninstall-wrapper
+rehash
+```
+
+Uninstall removes only a file carrying our wrapper marker. Your Apple installation,
+source rules and saved sessions remain intact. The wrapper pins the Python
+interpreter and package/checkout path used during installation: keep that
+installation available, or uninstall and reinstall the wrapper after moving it.
+
 ## Use the native `fm chat` interface
 
 `python3 -m fm_web native` starts a private loopback provider on an automatically
@@ -69,11 +125,12 @@ independent conversations. Do not set this provider as `fm`'s global default;
 the launcher rejects an existing default external provider to avoid accidental
 recursion or cloud routing. It never resets user configuration automatically.
 
-The provider owns its short in-memory conversation and does not replay incoming
-assistant transcripts. A new or changed client conversation resets that state;
-resuming an old native transcript after restarting the provider does **not** restore
-its research context. Start a fresh `web:` or `read:` request. Client system/developer
-instructions are not forwarded; the companion's evidence instructions apply.
+For ordinary text chat, the provider forwards the full client transcript and
+system/developer instructions to Apple's private local server. Once web research
+has been used, the evidence-aware path owns a short in-memory conversation. Source
+blocks, exclusions and resets discard earlier research-bearing transcript content.
+Restarting the provider does **not** restore research context from old assistant
+messages: start a fresh `web:` or `read:` request.
 
 Native `fm chat` saves its own sessions under `~/.fm/sessions/`, independently of
 our provider. Blocking clears the provider's evidence and history, but does not
@@ -81,9 +138,8 @@ erase Apple's saved transcript or the text already visible in the terminal.
 
 The loopback endpoint uses a per-run bearer token and rejects browser-origin
 requests. It supports Chat Completions JSON and SSE responses, with keepalive
-comments while working. Generation is still buffered through `fm respond`; this
-is **not token-by-token streaming**, and token counts displayed by `fm chat` are
-not authoritative. Closing/cancelling a client does not immediately cancel an
+comments while working. Ordinary chat forwards Apple's streamed answer text; web research remains buffered
+through `fm respond`. Token counts displayed by `fm chat` are not authoritative. Closing/cancelling a client does not immediately cancel an
 already running model call; it may finish before the next request is handled.
 
 ## Can I enable this inside an already running `fm chat`?
@@ -93,8 +149,8 @@ In the tested Apple CLI, `/model` lists only `system` and `pcc`. Switching to
 with our provider can switch to `/model system` but cannot switch back to
 `fm-web` through that command. Do not use `/model` as a two-way web toggle.
 
-The provider must currently be selected at startup, using `native` or the command
-printed by `serve`. Neither path installs a native plugin or modifies Apple's
+The provider must currently be selected at startup, using the optional wrapper,
+`native`, or the command printed by `serve`. Neither path installs a native plugin or modifies Apple's
 binary. Once connected, normal messages do not search the web; `web:` and `read:`
 explicitly request network access. Follow-up messages can still use previously
 retrieved evidence. There is no dedicated `web on/off` switch yet.
@@ -208,7 +264,7 @@ a specific primary source. The app never invents a successful search.
   can still misinterpret a page, omit citations, or hallucinate. Invalid/missing
   references are prominently flagged. Links are evidence to inspect, not a claim
   that the answer has been independently fact-checked.
-- Evidence and recent chat are bounded to reduce context usage. Long conversations
+- Web evidence and companion chat are bounded to reduce context usage. Web conversations
   are truncated; there is no persistent conversational memory or exact token-budget
   management yet. Model context errors are surfaced without a cloud fallback.
 - Source blocking expresses user preferences, not an objective trust rating.
@@ -216,7 +272,8 @@ a specific primary source. The app never invents a successful search.
 
 ## Privacy and network behavior
 
-Inference runs locally through `fm respond --model system`. Search queries are
+Inference runs locally: ordinary chat uses `/usr/bin/fm serve` over a private Unix
+socket; web answers use `/usr/bin/fm respond --model system`. Search queries are
 sent to the selected search provider and, if the free-provider relevance recovery
 is triggered, to Wikipedia; selected websites receive page requests and
 your network IP. The local model itself does not receive a browser or shell tool.
@@ -243,7 +300,8 @@ tests bind only to loopback, so they require permission to open local sockets. L
 checks must run separately on a compatible Mac. See [VALIDATION.md](VALIDATION.md).
 
 Small modules: `core.py` contains source policy, retrieval and model orchestration;
-`cli.py` contains the terminal interface; `provider.py` adapts it to native `fm chat`. Contributions should include regression
+`cli.py` contains the terminal interface; `provider.py` adapts it to native `fm chat`;
+`backend.py` forwards ordinary conversations and `wrapper.py` provides opt-in command integration. Contributions should include regression
 tests for source exclusion behavior.
 
 ## Related projects

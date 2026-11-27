@@ -312,7 +312,7 @@ def excerpt(text: str, query: str, limit=1400) -> str:
 
 class FM:
     def respond(self, prompt: str) -> str:
-        binary = shutil.which("fm")
+        binary = "/usr/bin/fm" if Path("/usr/bin/fm").is_file() else shutil.which("fm")
         if not binary:
             raise UserError("Apple's fm CLI was not found. This app requires a compatible Mac with fm and Apple Intelligence enabled.")
         instructions = (

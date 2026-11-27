@@ -81,3 +81,27 @@ scientific sources.` was then run through Conversation with the real local model
 It returned a definition beginning with two or more chemically bonded atoms, with
 numbered Wikipedia citations and an explicit recovery notice. Answer quality still
 varies; the model can add more caveats than a beginner needs. No Brave key was used.
+
+## Opt-in fm wrapper and ordinary chat forwarding (0.3.0)
+
+51 tests pass, including wrapper routing, installation/uninstallation ownership,
+argument preservation, forwarding full ordinary transcripts and instructions,
+streamed Apple deltas, and exclusion of stale research evidence after blocks.
+
+Live checks used an isolated wrapper, then the installed wrapper in an existing
+PATH directory. `fm models` still invoked Apple's executable. `fm chat` opened
+Apple's UI through our provider. With Italian instructions, it answered in Italian,
+recalled the instruction's code word and remembered a number from an earlier turn.
+The installed wrapper also returned an Italian molecule definition through the
+streaming path. Apple's executable and shell configuration were not modified.
+
+Known compatibility limits: the wrapper forwards unsupported chat flags directly
+to Apple (including model/provider selection, tools, resume and continue) and prints
+a notice that web commands are unavailable for that invocation. Ordinary text
+messages preserve the client transcript; once research is used, web evidence uses
+the bounded companion path. Token accounting and interactive model/tool switching
+are not equivalent to unmodified Apple chat.
+
+In that same installed-wrapper chat, `web: What is a molecule? Give a clear
+definition.` returned numbered sources and the labelled Wikipedia recovery notice.
+Exiting via `/quit` shut down the provider and its private Apple backend.
