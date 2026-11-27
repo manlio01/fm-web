@@ -215,6 +215,43 @@ current evidence without performing a new search. Use `/web` for fresh research.
 Natural-language commands such as “block source two” are **not implemented**;
 use the explicit commands above.
 
+## Search language, location and relevance
+
+Searches default to **English**, independently of macOS language, timezone or
+region. The fetcher sends `Accept-Language: en`; Bing receives an explicit language
+preference and DuckDuckGo uses its worldwide region. No location headers, account
+cookies or device locale are sent. Brave receives an explicit search language;
+its own default country ranking still applies.
+
+This is a reproducible language preference, **not a guarantee of geographic or
+editorial neutrality**. Providers can use the request IP and their own ranking.
+Bing's free endpoint may ignore preferences or return irrelevant results. Pages
+that explicitly declare another HTML language are excluded from search evidence
+and reported in retrieval notes. Pages without language metadata cannot be checked
+reliably. Direct `read:` requests respect the URL you supplied regardless of language.
+
+To search in another language, restart the chat with, for example:
+
+```sh
+FM_WEB_SEARCH_LANGUAGE=it fm chat
+```
+
+This setting also selects the Wikipedia recovery edition. It does not translate
+your question. To return to the default, unset `FM_WEB_SEARCH_LANGUAGE` and restart.
+
+For English leadership questions such as `Who is the CEO of OpenAI?`, the search
+keeps the organization in focus (`OpenAI CEO`) and rejects generic CEO definitions.
+Entity-matching domains receive a ranking preference; this is a discovery heuristic,
+not proof of ownership or trustworthiness. The retriever can follow a few same-site
+About/Leadership/Structure links, within the shared eight-fetch budget and subject
+to all source blocks. Only pages mentioning both the organization and role become
+evidence. The behavior applies to other organizations and supported leadership
+roles, not a hardcoded list of people or answers.
+
+These checks are lexical, not a semantic fact-check. Current-role answers can still
+be wrong if the retrieved page is outdated; an access timestamp is not a publication
+date. Inspect the source, especially when different pages disagree.
+
 ## Search providers
 
 The default is Bing's public RSS search endpoint. It needs no key, but its
@@ -251,7 +288,8 @@ a specific primary source. The app never invents a successful search.
 
 ## Evidence quality and limitations
 
-- Reads up to three pages from at most eight search candidates. A simple lexical
+- Reads up to three evidence pages with at most eight page-fetch attempts, including
+  same-site leadership discovery. A simple lexical
   relevance filter removes clearly unrelated search results; it can miss relevant
   pages using different vocabulary or languages.
 - Uses bounded **page excerpts**, not complete page contents. Search snippets help

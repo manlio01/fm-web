@@ -105,3 +105,23 @@ are not equivalent to unmodified Apple chat.
 In that same installed-wrapper chat, `web: What is a molecule? Give a clear
 definition.` returned numbered sources and the labelled Wikipedia recovery notice.
 Exiting via `/quit` shut down the provider and its private Apple backend.
+
+## Search language and leadership relevance (0.3.1)
+
+59 tests pass. New regression coverage includes organization-first query planning,
+rejection of generic CEO pages and similarly named entities, explicit search
+language, same-site leadership discovery, blocked discovered URLs, HTML language
+checks and excerpts containing both organization and requested role.
+
+Live reproduction: Bing returned generic Italian CEO pages for the full question,
+even with English search parameters. Query planning changed `Who is the CEO of
+OpenAi?` to `OpenAi CEO`; retrieval discovered `/about/` and then `/our-structure/`
+from OpenAI's public site. The local model answered Sam Altman with a citation to
+`https://openai.com/our-structure/`. No person/company answer was hardcoded. Generic
+CEO pages were excluded. This is an observed answer as of the test date, not a
+permanent assertion about a role-holder.
+
+English defaults avoid reliance on device locale, but cannot eliminate provider
+IP-based ranking. Mismatched declared HTML languages are excluded from search
+results; pages without language metadata remain a limitation. Brave parameters
+are covered by mocks, not a live API-key test.

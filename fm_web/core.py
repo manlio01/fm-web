@@ -135,6 +135,7 @@ class PublicWeb:
                 conn.request("GET", urlunsplit(("", "", p.path or "/", p.query, "")), headers={
                     "User-Agent": "fm-web-companion/0.1 (+local research assistant)",
                     "Accept": "text/html,text/plain,application/json", "Accept-Encoding": "identity",
+                    "Accept-Language": search_language(),
                     **(headers or {}),
                 })
                 res = conn.getresponse()
@@ -171,8 +172,15 @@ class PageText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.hidden = 0
         self.parts = []
+        self.links = []
+        self.language = ""
 
     def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == 'html':
+            self.language = attributes.get('lang', '').lower().split('-')[0]
+        if tag == 'a' and attributes.get('href'):
+            self.links.append(attributes['href'])
         if tag in ("script", "style", "noscript", "svg"):
             self.hidden += 1
         if tag in ("p", "div", "br", "li", "h1", "h2", "h3", "tr"):
@@ -227,10 +235,56 @@ class Source:
     consulted: str
 
 
+def search_language() -> str:
+    language = os.environ.get('FM_WEB_SEARCH_LANGUAGE', 'en').lower()
+    if not re.fullmatch(r'[a-z]{2,3}', language):
+        raise UserError('FM_WEB_SEARCH_LANGUAGE must be a language code such as en or it.')
+    return language
+
+
+def leadership_subject(query: str):
+    roles = r'(CEO|chief executive officer|president|chairperson|chairman|CTO|CFO)'
+    match = re.fullmatch(r'who is (?:the )?(?:current )?' + roles + r' (?:of|at) (.+?)\??', query.strip(), re.I)
+    if match:
+        return match[2].rstrip('?.').strip(), match[1]
+    match = re.fullmatch(r'(.+?)\s+' + roles, query.strip(), re.I)
+    return (match[1], match[2]) if match else None
+
+
+def entity_present(entity: str, text: str) -> bool:
+    words = re.findall(r'\w+', entity.lower())
+    pattern = r'(?<!\w)' + r'[\W_]*'.join(re.escape(w) for w in words) + r'(?!\w)'
+    return bool(words and re.search(pattern, text.lower()))
+
+
+def role_present(role: str, text: str) -> bool:
+    aliases = {'ceo': r'ceo|chief executive(?: officer)?', 'cto': r'cto|chief technology officer',
+               'cfo': r'cfo|chief financial officer', 'chief executive officer': r'ceo|chief executive(?: officer)?'}
+    return bool(re.search(r'\b(?:' + aliases.get(role.lower(), re.escape(role)) + r')\b', text, re.I))
+
+
+def entity_domain(entity: str, url: str) -> bool:
+    compact = re.sub(r'\W', '', entity.lower())
+    host = urlsplit(url).hostname or ''
+    return compact in host.lower().split('.')[:-1]
+
+
+def leadership_links(url: str, links: list[str]) -> list[str]:
+    found = []
+    for href in links:
+        candidate = urljoin(url, href)
+        p = urlsplit(candidate)
+        if (p.scheme in ('http', 'https') and p.hostname == urlsplit(url).hostname
+                and re.search(r'/(?:about(?:-us)?|our-structure|leadership|team|company|governance)/?$', p.path)
+                and not p.query and candidate not in found):
+            found.append(candidate)
+    return sorted(found, key=lambda u: 0 if re.search('leadership|structure|governance', u) else 1)[:3]
+
+
 def search(query: str, web: PublicWeb) -> list[dict]:
     key = os.environ.get("BRAVE_SEARCH_API_KEY")
     if key:
-        _, body, _ = web.get("https://api.search.brave.com/res/v1/web/search?" + urlencode({"q": query, "count": 10}),
+        _, body, _ = web.get("https://api.search.brave.com/res/v1/web/search?" + urlencode({"q": query, "count": 10, "search_lang": search_language()}),
                              {"X-Subscription-Token": key})
         try:
             data = json.loads(body)
@@ -240,7 +294,7 @@ def search(query: str, web: PublicWeb) -> list[dict]:
             raise UserError("Invalid search service response.") from exc
     provider = os.environ.get("FM_WEB_SEARCH_PROVIDER", "bing")
     if provider == "bing":
-        _, body, _ = web.get("https://www.bing.com/search?" + urlencode({"q": query, "format": "rss"}))
+        _, body, _ = web.get("https://www.bing.com/search?" + urlencode({"q": query, "format": "rss", "setlang": search_language(), "ensearch": "1" if search_language() == "en" else "0"}))
         try:
             root = ET.fromstring(body)
         except ET.ParseError as exc:
@@ -252,7 +306,7 @@ def search(query: str, web: PublicWeb) -> list[dict]:
         return results
     if provider != "duckduckgo":
         raise UserError("FM_WEB_SEARCH_PROVIDER must be bing or duckduckgo.")
-    _, body, _ = web.get("https://html.duckduckgo.com/html/?" + urlencode({"q": query}))
+    _, body, _ = web.get("https://html.duckduckgo.com/html/?" + urlencode({"q": query, "kl": "wt-wt"}))
     parser = SearchHTML()
     parser.feed(body)
     if not parser.results:
@@ -264,6 +318,9 @@ def search_query(question: str) -> str:
     """Separate common answer-format instructions without dropping extra questions."""
     focus = re.split(r"(?<=[?.!])\s+(?=(?:give|explain|answer|respond|use|provide|include|rispondi|spiega|usa|fornisci)\b)",
                      question.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    leadership = leadership_subject(focus)
+    if leadership:
+        return leadership[0] + ' ' + leadership[1]
     definition = re.fullmatch(r"what is\s+(?:a|an)\s+([^?]+?)\??", focus, flags=re.IGNORECASE)
     if definition:
         return definition[1].rstrip('?.') + ' definition'
@@ -272,30 +329,42 @@ def search_query(question: str) -> str:
 
 def wikipedia_search(query: str, web: PublicWeb) -> list[dict]:
     """Explicitly labelled encyclopedic recovery, never a primary-source claim."""
-    _, body, _ = web.get('https://en.wikipedia.org/w/api.php?' + urlencode({
+    _, body, _ = web.get(f'https://{search_language()}.wikipedia.org/w/api.php?' + urlencode({
         'action': 'query', 'list': 'search', 'srsearch': query, 'format': 'json', 'srlimit': 8}))
     try:
         rows = json.loads(body)['query']['search']
-        return [{'url': 'https://en.wikipedia.org/wiki/' + quote(row['title'].replace(' ', '_'), safe=''),
+        return [{'url': f'https://{search_language()}.wikipedia.org/wiki/' + quote(row['title'].replace(' ', '_'), safe=''),
                  'title': row['title'], 'snippet': row.get('snippet', '')} for row in rows]
     except (ValueError, KeyError, TypeError) as exc:
         raise UserError('Invalid Wikipedia search response.') from exc
 
 
 def relevance(result: dict, query: str) -> float:
-    stop = {"the", "and", "for", "can", "you", "look", "please", "what", "how", "much", "right", "now", "internet",
+    stop = {"who", "is", "are", "of", "at", "current", "the", "and", "for", "can", "you", "look", "please", "what", "how", "much", "right", "now", "internet",
             "una", "uno", "del", "della", "che", "per", "quanto", "costa", "prezzo", "price", "today", "oggi"}
     terms = set(re.findall(r"\w{3,}", search_query(query).lower())) - stop - {"definition", "definizione"}
     if not terms:
         return 1.0
     text = (result.get("title", "") + " " + result.get("snippet", "") + " " + result.get("url", "")).lower()
-    return sum(t in text for t in terms) / len(terms)
+    subject = leadership_subject(search_query(query))
+    if subject and not entity_present(subject[0], text):
+        return 0.0
+    score = sum(t in text for t in terms) / len(terms)
+    if subject and entity_domain(subject[0], result.get('url', '')):
+        score += 1.0
+    return score
 
 
 def excerpt(text: str, query: str, limit=1400) -> str:
     terms = set(re.findall(r"\w{3,}", query.lower()))
     chunks = [text[i:i + 450] for i in range(0, len(text), 450)]
-    ranked = sorted(enumerate(chunks), key=lambda x: (-sum(t in x[1].lower() for t in terms), x[0]))
+    subject = leadership_subject(search_query(query))
+    def chunk_score(chunk):
+        score = sum(t in chunk.lower() for t in terms)
+        if subject and entity_present(subject[0], chunk) and role_present(subject[1], chunk):
+            score += 10
+        return score
+    ranked = sorted(enumerate(chunks), key=lambda x: (-chunk_score(x[1]), x[0]))
     selection = "\n[…]\n".join(c for _, c in sorted(ranked[:3]))
     # For definitions, retain the introductory definition rather than only
     # passages debating the word "definition". Keep the original paragraph.
@@ -381,6 +450,7 @@ class Companion:
         self.notices.clear()
         self.last_query, self.last_kind = query, "read" if direct else "web"
         web = PublicWeb(self.policy, self.temporary)
+        self.notices.append(f"Search language: {search_language()}; no device locale or location headers sent. Search engines may still use your IP location.")
         focused_query = query if direct else search_query(query)
         if focused_query != query:
             self.notices.append(f"Search query: {focused_query}")
@@ -412,7 +482,11 @@ class Companion:
                 continue
             candidates.append(result)
         seen = set()
-        for result in candidates[:8]:
+        attempted = 0
+        subject = None if direct else leadership_subject(focused_query)
+        while candidates and attempted < 8:
+            result = candidates.pop(0)
+            attempted += 1
             try:
                 url = normalize_url(result["url"])
                 if not self.policy.allows(url, self.temporary) or url in seen:
@@ -424,9 +498,17 @@ class Companion:
                 parser = PageText()
                 if "html" in kind:
                     parser.feed(body)
+                    if not direct and parser.language and parser.language != search_language():
+                        raise UserError(f"Page language {parser.language} does not match search language {search_language()}.")
+                    if subject and entity_domain(subject[0], final):
+                        discoveries = [dict(url=u, title='Company information: ' + urlsplit(u).path, snippet='')
+                                       for u in leadership_links(final, parser.links) if u not in seen]
+                        candidates[0:0] = discoveries
                     body = parser.text()
                 if not body.strip():
                     raise UserError("Empty page.")
+                if subject and not (entity_present(subject[0], body) and role_present(subject[1], body)):
+                    raise UserError('Page does not discuss both the requested organization and leadership role.')
                 text, mode, url = excerpt(body, focused_query), "page excerpt", final
             except (UserError, OSError, http.client.HTTPException) as exc:
                 # Do not fall back to a snippet after a failed/blocked redirect:
@@ -440,7 +522,7 @@ class Companion:
         if not self.sources:
             summary = (f"No readable, permitted sources found. No answer was generated.\n"
                        f"Results: {total_results}; passed relevance filter: {relevant_results}; "
-                       f"excluded by your source rules: {blocked}; candidates attempted: {min(len(candidates), 8)}.")
+                       f"excluded by your source rules: {blocked}; candidates attempted: {attempted}.")
             if self.notices:
                 summary += "\nRetrieval notes:\n" + "\n".join(self.notices)
             summary += "\nTry a more specific query, check /blocked, or use /read URL."
