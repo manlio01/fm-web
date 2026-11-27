@@ -3,8 +3,8 @@
 A small terminal companion for Apple's `fm` CLI: ask questions about the web,
 inspect the sources, and permanently exclude sites you do not want used.
 
-**Early prototype.** Uses the on-device `system` model. This is a separate chat
-application, not a plugin installed inside `fm chat`. No additional model download,
+**Early prototype.** Uses the on-device `system` model. Run it inside the native
+`fm chat` interface through a local provider, or use the standalone companion chat. No additional model download,
 Python runtime dependencies, or LLM API key is required.
 
 ## Requirements and quick start
@@ -17,7 +17,7 @@ Python runtime dependencies, or LLM API key is required.
 From this repository:
 
 ```sh
-python3 -m fm_web chat
+python3 -m fm_web native
 ```
 
 Or install the command in an isolated environment:
@@ -25,12 +25,69 @@ Or install the command in an isolated environment:
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install .
-.venv/bin/fm-web chat
+.venv/bin/fm-web native
 ```
 
 No package has been published to PyPI. The commands above install this local checkout.
 
-## Example
+## Use the native `fm chat` interface
+
+`python3 -m fm_web native` starts a private loopback provider on an automatically
+chosen port, launches Apple's actual `fm chat`, and stops the provider when the
+chat exits. No global `fm` configuration is changed.
+
+Inside native chat, use colon commands:
+
+```text
+help:
+web: "bombola" "GPL" "10 kg" prezzo
+sources:
+block: 1
+retry:
+blocked:
+```
+
+All source controls below have colon equivalents (`ignore:`, `unblock:`, `new:`).
+Use Apple's `/quit` to exit. Ordinary messages discuss current evidence without
+performing a new search. Natural-language web detection is not implemented.
+
+To start the components separately:
+
+```sh
+python3 -m fm_web serve
+```
+
+The server prints a ready-to-run `fm chat` command containing its local URL and
+random authentication token. Keep it running and paste that command into another
+terminal. It selects `--model fm-web`: **using `--model system` bypasses the custom
+provider in the tested Apple CLI**, even when a provider URL is supplied. `fm-web`
+is a routing name; the backend still uses Apple's local `system` model.
+
+One server is intended for one active chat. Start separate `native` processes for
+independent conversations. Do not set this provider as `fm`'s global default;
+the launcher rejects an existing default external provider to avoid accidental
+recursion or cloud routing. It never resets user configuration automatically.
+
+The provider owns its short in-memory conversation and does not replay incoming
+assistant transcripts. A new or changed client conversation resets that state;
+resuming an old native transcript after restarting the provider does **not** restore
+its research context. Start a fresh `web:` or `read:` request. Client system/developer
+instructions are not forwarded; the companion's evidence instructions apply.
+
+Native `fm chat` saves its own sessions under `~/.fm/sessions/`, independently of
+our provider. Blocking clears the provider's evidence and history, but does not
+erase Apple's saved transcript or the text already visible in the terminal.
+
+The loopback endpoint uses a per-run bearer token and rejects browser-origin
+requests. It supports Chat Completions JSON and SSE responses, with keepalive
+comments while working. Generation is still buffered through `fm respond`; this
+is **not token-by-token streaming**, and token counts displayed by `fm chat` are
+not authoritative. Closing/cancelling a client does not immediately cancel an
+already running model call; it may finish before the next request is handled.
+
+## Standalone companion example
+
+Run `python3 -m fm_web chat` to use the original standalone interface.
 
 ```text
 /web "bombola" "GPL" "10 kg" prezzo
@@ -72,8 +129,8 @@ Page rules ignore URL fragments and normalize hostnames and default ports. Paths
 and query strings are otherwise exact; URL aliases are not automatically inferred.
 
 Rules are stored in `~/.config/fm-web/sources.json`. Override using
-`FM_WEB_CONFIG_DIR` or the global `--config-dir PATH` option. Chat history stays in
-memory and is not saved by this application.
+`FM_WEB_CONFIG_DIR` or the global `--config-dir PATH` option. Provider/standalone chat history stays in
+memory and is not saved by this application; native `fm chat` saves its own sessions.
 
 ## Other commands
 
@@ -156,11 +213,12 @@ preferences to avoid concurrent updates overwriting each other.
 python3 -m unittest discover -s tests -v
 ```
 
-Tests are offline and do not require macOS or Apple Intelligence. Live integration
+Tests are offline and do not require macOS or Apple Intelligence. HTTP integration
+tests bind only to loopback, so they require permission to open local sockets. Live integration
 checks must run separately on a compatible Mac. See [VALIDATION.md](VALIDATION.md).
 
 Small modules: `core.py` contains source policy, retrieval and model orchestration;
-`cli.py` contains the terminal interface. Contributions should include regression
+`cli.py` contains the terminal interface; `provider.py` adapts it to native `fm chat`. Contributions should include regression
 tests for source exclusion behavior.
 
 ## Related projects

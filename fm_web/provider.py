@@ -1,0 +1,242 @@
+"""Loopback Chat Completions adapter for the native fm chat interface.
+
+One server represents one conversation. Client transcripts are used only to
+identify new conversations; old client evidence is never replayed to the model.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import queue
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+
+from .core import Companion, Policy, UserError, clean
+
+COMMANDS = {'web', 'read', 'sources', 'block', 'ignore', 'unblock', 'blocked', 'retry', 'new', 'help'}
+PROVIDER_HELP = """fm-web provider • commands for native fm chat:
+web: QUESTION — search and answer with sources
+read: URL — read a page
+sources: — show current evidence
+block: DOMAIN|URL|NUMBER — persistently exclude a source
+ignore: URL|NUMBER — exclude a page for this research
+retry: — repeat research with exclusions
+blocked: — list saved rules
+unblock: DOMAIN|URL — remove a rule
+new: — clear the provider conversation
+help: — show these commands
+Ordinary messages discuss current evidence without a new search.
+"""
+
+
+def message_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        if not all(isinstance(p, dict) and p.get('type') == 'text' and isinstance(p.get('text'), str) for p in content):
+            raise UserError('This provider accepts text only; images and tool calls are unsupported.')
+        return '\n'.join(p['text'] for p in content)
+    raise UserError('Message content must be text.')
+
+
+class Conversation:
+    def __init__(self, directory: Path, model=None):
+        self.app = Companion(Policy(directory), model)
+        self.directory = directory
+        self.user_fingerprints = []
+        self.lock = threading.Lock()
+
+    def respond(self, payload):
+        from .cli import dispatch
+        messages = payload.get('messages')
+        if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
+            raise UserError('A nonempty messages array is required.')
+        if messages[-1].get('role') != 'user':
+            raise UserError('The final message must be a user message.')
+        users = [message_text(m.get('content')) for m in messages if m.get('role') == 'user']
+        question = users[-1].strip()
+        if not question or len(question) > 2000:
+            raise UserError('Use a nonempty message below 2,000 characters.')
+        fingerprints = [hashlib.sha256(t.encode()).hexdigest() for t in users]
+        with self.lock:
+            # New native chat / changed transcript: discard the old session. Do
+            # not import assistant messages, even when resuming a saved fm chat.
+            if fingerprints[:-1] != self.user_fingerprints:
+                self.app = Companion(Policy(self.directory), self.app.model)
+            policy = Policy(self.directory)
+            if policy.blocked != self.app.policy.blocked:
+                self.app.invalidate()
+            self.app.policy = policy
+            self.user_fingerprints = fingerprints
+            command, sep, argument = question.partition(':')
+            if sep and command.lower() in COMMANDS:
+                command = command.lower()
+                if command == 'help':
+                    return PROVIDER_HELP
+                question = '/' + command + ' ' + argument.strip()
+            try:
+                return clean(dispatch(self.app, question)).replace('Use /retry', 'Use retry:')
+            except (UserError, OSError, http.client.HTTPException) as exc:
+                return 'fm-web: ' + clean(str(exc))
+
+
+class ProviderServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, directory, port=0, model=None):
+        self.token = secrets.token_urlsafe(32)
+        self.conversation = Conversation(directory, model)
+        super().__init__(('127.0.0.1', port), Handler)
+
+    @property
+    def base_url(self):
+        return f'http://127.0.0.1:{self.server_port}/v1'
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):
+        pass  # Do not log prompts, tokens, URLs or answers.
+
+    def authorized(self):
+        expected_host = f'127.0.0.1:{self.server.server_port}'
+        if self.headers.get('Host') != expected_host or self.headers.get('Origin'):
+            self.json_reply(403, {'error': {'message': 'Only local non-browser clients are accepted.'}})
+            return False
+        if not hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + self.server.token):
+            self.json_reply(401, {'error': {'message': 'Missing or invalid provider token.'}})
+            return False
+        return True
+
+    def json_reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(data)
+        self.close_connection = True
+
+    def do_GET(self):
+        if not self.authorized():
+            return
+        if self.path in ('/v1/models', '/models'):
+            self.json_reply(200, {'object': 'list', 'data': [
+                {'id': 'fm-web', 'object': 'model', 'created': 0, 'owned_by': 'fm-web'}]})
+        else:
+            self.json_reply(404, {'error': {'message': 'Unknown endpoint.'}})
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if self.path not in ('/v1/chat/completions', '/chat/completions'):
+            self.json_reply(404, {'error': {'message': 'Unknown endpoint.'}})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 1_000_000 or self.headers.get('Transfer-Encoding'):
+                raise UserError('Request must have Content-Length between 1 and 1,000,000 bytes.')
+            self.connection.settimeout(20)
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise UserError('Expected a JSON object.')
+            if payload.get('model', 'fm-web') != 'fm-web':
+                raise UserError('Only the local system model is supported.')
+            if payload.get('tools'):
+                raise UserError('Client tool definitions are unsupported; use web: or read:.')
+            if not isinstance(payload.get('stream', False), bool):
+                raise UserError('stream must be a boolean.')
+            if payload.get('stream'):
+                self.stream_reply(payload)
+            else:
+                answer = self.server.conversation.respond(payload)
+                self.json_reply(200, {'id': 'chatcmpl-' + uuid.uuid4().hex, 'object': 'chat.completion',
+                    'created': int(time.time()), 'model': 'fm-web',
+                    'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer}, 'finish_reason': 'stop'}]})
+        except (ValueError, UserError) as exc:
+            self.json_reply(400, {'error': {'message': clean(str(exc))}})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+
+    def stream_reply(self, payload):
+        output = queue.Queue()
+        def generate():
+            try:
+                output.put(self.server.conversation.respond(payload))
+            except Exception as exc:
+                output.put('fm-web: ' + (clean(str(exc)) if isinstance(exc, UserError) else 'Provider failed; try again.'))
+        threading.Thread(target=generate, daemon=True).start()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        identifier = 'chatcmpl-' + uuid.uuid4().hex
+        created = int(time.time())
+        def event(delta, finish=None):
+            data = {'id': identifier, 'object': 'chat.completion.chunk', 'created': created,
+                    'model': 'fm-web', 'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
+            self.wfile.write(('data: ' + json.dumps(data) + '\n\n').encode())
+            self.wfile.flush()
+        event({'role': 'assistant', 'content': ''})
+        while True:
+            try:
+                answer = output.get(timeout=5)
+                break
+            except queue.Empty:
+                self.wfile.write(b': working\n\n')
+                self.wfile.flush()
+        # fm respond is buffered. SSE compatibility does not imply token streaming.
+        event({'content': answer})
+        event({}, 'stop')
+        self.wfile.write(b'data: [DONE]\n\n')
+        self.wfile.flush()
+
+
+def check_backend():
+    binary = shutil.which('fm')
+    if not binary:
+        raise UserError("Apple's fm CLI was not found.")
+    # A default external provider can cause recursion or send local evidence to
+    # the cloud. Require the built-in default; never modify user configuration.
+    result = subprocess.run([binary, 'config', 'get', 'default-model-provider'], capture_output=True, text=True, timeout=10)
+    if result.returncode or result.stdout.strip() not in ('', '(none)'):
+        raise UserError('A default model provider is configured (or could not be checked). Use the built-in fm provider before starting fm-web; do not set fm-web as the global default provider.')
+    return binary
+
+
+def run_provider(directory: Path, port=0, native=False):
+    binary = check_backend()
+    with ProviderServer(directory, port) as server:
+        if native:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            print('Opening native fm chat with local web support. Type help: for commands.', flush=True)
+            try:
+                return subprocess.call([binary, 'chat', '--model', 'fm-web', '--model-provider', server.base_url,
+                    '--model-provider-header', 'Authorization: Bearer ' + server.token])
+            except KeyboardInterrupt:
+                return 130
+            finally:
+                server.shutdown()
+                worker.join()
+        print('Local provider ready (one conversation per server). In another terminal run:\n', flush=True)
+        print(f"fm chat --model fm-web --model-provider {server.base_url} --model-provider-header 'Authorization: Bearer {server.token}'", flush=True)
+        print('\nKeep this terminal open. Type help: in fm chat. Ctrl-C stops the provider.', flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0

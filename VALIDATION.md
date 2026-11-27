@@ -34,3 +34,23 @@ Live pages and search ordering change. These observations are not price claims,
 benchmarks, or guarantees of future provider availability. The local model required
 execution outside this agent's filesystem/network sandbox. No live Brave API key
 was available, so that provider has only mocked coverage.
+
+## Native fm chat provider (0.2.0)
+
+31 tests pass, including loopback HTTP JSON/SSE integration, authentication,
+browser-origin/Host rejection, model selection, colon commands, conversation
+reset, external block-list changes and prevention of old client transcript replay.
+
+Live native-terminal checks used `python3 -m fm_web native`, which launched Apple's
+actual `fm chat` with an ephemeral loopback provider and per-run token. `help:`
+returned the provider's command list. A real `web:` query returned citations and
+retrieval notes inside the native UI; `block: 1` persisted the selected hostname.
+
+The first probe with `--model system` bypassed the custom provider. The launcher
+now selects `--model fm-web` instead; the server still calls the local system model.
+No global fm configuration was changed. The native CLI saves its own transcripts,
+including these test conversations, independently of the provider.
+
+The subsequent `retry:` in the same native chat returned only Liquigas and GPL
+facile as sources, excluding the blocked Amazon hostname. It reported insufficient
+pricing evidence. Exiting through `/quit` stopped the launcher and provider.

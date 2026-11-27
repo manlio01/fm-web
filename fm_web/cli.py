@@ -77,14 +77,22 @@ def main(argv=None):
         p = subs.add_parser(name, help=description)
         p.add_argument("text", nargs="+")
     subs.add_parser("blocked", help="List saved rules")
+    for name in ('serve', 'native'):
+        p = subs.add_parser(name, help='Start the local provider' if name == 'serve' else 'Launch native fm chat with web support')
+        p.add_argument('--port', type=int, default=0, help='Loopback port; default: automatically chosen')
     args = parser.parse_args(argv)
     try:
+        if args.command in ('serve', 'native'):
+            from .provider import run_provider
+            if not 0 <= args.port <= 65535:
+                raise UserError('Port must be between 0 and 65535.')
+            return run_provider(args.config_dir, args.port, native=args.command == 'native')
         app = Companion(Policy(args.config_dir))
         if args.command and args.command != "chat":
             cmd = "web" if args.command == "ask" else args.command
             print(clean(dispatch(app, "/" + cmd + " " + " ".join(getattr(args, "text", [])))))
             return 0
-        print("fm-web 0.1 • local Apple model + explicit web research\n" + HELP)
+        print("fm-web 0.2 • local Apple model + explicit web research\n" + HELP)
         print("Web queries go to Bing by default (DuckDuckGo/Brave are configurable). No chat history is saved.\n")
         while True:
             try:
