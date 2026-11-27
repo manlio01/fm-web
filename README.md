@@ -36,7 +36,8 @@ No package has been published to PyPI. The commands above install this local che
 chosen port, launches Apple's actual `fm chat`, and stops the provider when the
 chat exits. No global `fm` configuration is changed.
 
-Inside native chat, use colon commands:
+Inside native chat, use colon commands. **Send one line at a time and wait for the
+response before sending the next. Do not paste the whole example as one message:**
 
 ```text
 help:

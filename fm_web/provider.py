@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -20,6 +21,10 @@ import time
 import uuid
 
 from .core import Companion, Policy, UserError, clean
+
+def native_commands(text):
+    return re.sub(r"(?<!\S)/(web|read|sources|block|ignore|unblock|blocked|retry|new|help)\b", r"\1:", text)
+
 
 COMMANDS = {'web', 'read', 'sources', 'block', 'ignore', 'unblock', 'blocked', 'retry', 'new', 'help'}
 PROVIDER_HELP = """fm-web provider • commands for native fm chat:
@@ -33,6 +38,7 @@ blocked: — list saved rules
 unblock: DOMAIN|URL — remove a rule
 new: — clear the provider conversation
 help: — show these commands
+Send ONE command per message; wait for the answer before sending the next.
 Ordinary messages discuss current evidence without a new search.
 """
 
@@ -83,9 +89,9 @@ class Conversation:
                     return PROVIDER_HELP
                 question = '/' + command + ' ' + argument.strip()
             try:
-                return clean(dispatch(self.app, question)).replace('Use /retry', 'Use retry:')
+                return native_commands(clean(dispatch(self.app, question)))
             except (UserError, OSError, http.client.HTTPException) as exc:
-                return 'fm-web: ' + clean(str(exc))
+                return 'fm-web: ' + native_commands(clean(str(exc)))
 
 
 class ProviderServer(ThreadingHTTPServer):

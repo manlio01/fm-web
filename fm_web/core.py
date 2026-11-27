@@ -348,11 +348,24 @@ class Companion:
         self.last_query, self.last_kind = query, "read" if direct else "web"
         web = PublicWeb(self.policy, self.temporary)
         results = [{"url": query, "title": query, "snippet": ""}] if direct else search(query, web)
+        total_results = len(results)
         if not direct:
             results = sorted(results, key=lambda r: relevance(r, query), reverse=True)
             results = [r for r in results if relevance(r, query) >= 0.3]
+        relevant_results = len(results)
+        candidates = []
+        blocked = 0
+        for result in results:
+            try:
+                if not self.policy.allows(result["url"], self.temporary):
+                    blocked += 1
+                    continue
+            except (UserError, ValueError):
+                self.notices.append("Skipped an invalid result URL.")
+                continue
+            candidates.append(result)
         seen = set()
-        for result in results[:8]:
+        for result in candidates[:8]:
             try:
                 url = normalize_url(result["url"])
                 if not self.policy.allows(url, self.temporary) or url in seen:
@@ -378,7 +391,13 @@ class Companion:
             if len(self.sources) == 3:
                 break
         if not self.sources:
-            raise UserError("No readable, permitted sources found. No answer was generated. Try another query or /read URL.")
+            summary = (f"No readable, permitted sources found. No answer was generated.\n"
+                       f"Results: {total_results}; passed relevance filter: {relevant_results}; "
+                       f"excluded by your source rules: {blocked}; candidates attempted: {min(len(candidates), 8)}.")
+            if self.notices:
+                summary += "\nRetrieval notes:\n" + "\n".join(self.notices)
+            summary += "\nTry a more specific query, check /blocked, or use /read URL."
+            raise UserError(summary)
         return self.answer(query, web_question=True)
 
     def answer(self, question: str, web_question=False) -> str:

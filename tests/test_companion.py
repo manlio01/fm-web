@@ -170,6 +170,36 @@ class Tests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs['input'], '$(touch should-not-exist)')
             self.assertNotIn('shell', run.call_args.kwargs)
 
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_empty_research_reports_fetch_failures(self, get, search):
+        search.return_value = [dict(url='https://shop.test/gas', title='gas')]
+        get.side_effect = UserError('HTTP 403')
+        with self.assertRaises(UserError) as caught:
+            self.app.research('gas')
+        self.assertIn('HTTP 403', str(caught.exception))
+        self.assertIn('candidates attempted: 1', str(caught.exception))
+        self.model.respond.assert_not_called()
+
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_blocked_results_do_not_consume_fetch_budget(self, get, search):
+        self.policy.change('blocked.test', True)
+        search.return_value = [dict(url=f'https://blocked.test/gas/{i}', title='gas') for i in range(8)]
+        search.return_value.append(dict(url='https://allowed.test/gas', title='gas'))
+        get.return_value = ('https://allowed.test/gas', 'Refill price €25', 'text/plain')
+        self.app.research('gas')
+        get.assert_called_once_with('https://allowed.test/gas')
+
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_no_relevant_results_explains_filter(self, get, search):
+        search.return_value = [dict(url='https://weather.test', title='Rain forecast')]
+        with self.assertRaises(UserError) as caught:
+            self.app.research('bombola GPL')
+        self.assertIn('passed relevance filter: 0', str(caught.exception))
+        get.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

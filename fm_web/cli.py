@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -28,6 +29,10 @@ Blocking/ignoring clears previous answers and evidence; use /retry to regenerate
 def dispatch(app: Companion, line: str) -> str:
     command, _, arg = line.strip().partition(" ")
     arg = arg.strip()
+    if command in ("/web", "/read") and re.search(
+        r"(?:^|\s)(?:(?:web|read|sources|block|ignore|unblock|blocked|retry|new|help):|/(?:web|read|sources|block|ignore|unblock|blocked|retry|new|help)(?=\s|$))", arg
+    ):
+        raise UserError("Send one command per message. Submit your web query first and wait for the answer; then send sources:, block: 1, or retry: in separate messages.")
     if command == "/help":
         return HELP
     if command == "/sources":

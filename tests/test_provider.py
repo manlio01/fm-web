@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fm_web.core import Policy, Source, UserError
-from fm_web.provider import Conversation, message_text, check_backend
+from fm_web.provider import Conversation, message_text, check_backend, native_commands
 
 
 def request(*texts, stream=False):
@@ -80,3 +80,16 @@ class ProviderTests(unittest.TestCase):
     def test_web_prefix_routes_to_research(self, dispatch):
         self.assertEqual(self.chat.respond(request('web: gas prices')), 'Search answer [1]')
         self.assertEqual(dispatch.call_args.args[1], '/web gas prices')
+
+    @patch('fm_web.core.search')
+    def test_pasted_command_sequence_rejected_before_search(self, search):
+        for text in ('web: "bombola" "GPL" "10 kg" prezzo sources: block: 1 retry:',
+                     'web: gas prices\nsources:\nblock: 1\nretry:'):
+            response = self.chat.respond(request(text))
+            self.assertIn('one command per message', response)
+        search.assert_not_called()
+        self.assertEqual(Policy(self.path).blocked, [])
+
+    def test_native_command_hints_preserve_source_urls(self):
+        self.assertEqual(native_commands('Try /read URL or /blocked. https://example.com/read'),
+                         'Try read: URL or blocked:. https://example.com/read')

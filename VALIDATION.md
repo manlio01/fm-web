@@ -54,3 +54,12 @@ including these test conversations, independently of the provider.
 The subsequent `retry:` in the same native chat returned only Liquigas and GPL
 facile as sources, excluding the blocked Amazon hostname. It reported insufficient
 pricing evidence. Exiting through `/quit` stopped the launcher and provider.
+
+## Command-paste and retrieval diagnostics fix (0.2.1)
+
+36 tests pass. The reported input containing `web: ... sources: block: 1 retry:`
+is now rejected before any search or policy mutation, with instructions to send
+one command per message. Both single-line and multiline pasted examples are
+covered. Failed research now includes filter counts and page retrieval errors.
+Blocked candidates no longer consume the eight-page fetch budget. Native command
+hints use colon syntax without rewriting source URLs.
