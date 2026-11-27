@@ -145,3 +145,22 @@ the retrieved Wikipedia FIFA page. Official FIFA pages were empty or lacked usab
 role text in this fetcher; this result is not claimed to be primary-source verified.
 The algorithm contains no hardcoded FIFA president name. Retrieval still depends on
 search provider quality and readable pages; this is not a general reliability guarantee.
+
+## 0.3.3 — topic coverage and event evidence
+
+71 regression tests cover whole-word topic matching, explicit years, general
+winner query planning, currency/NGO false positives, fetched-page topic checks,
+encyclopedic recovery, event context and outcome excerpts, and exact abstention
+handling. Existing native-chat routing tests remain included.
+
+Live reproduction: `who won the world cup in 2026?` now rejects the currency
+results and recovers the Wikipedia final page. The main tournament page exceeds
+the existing 1.5 MB fetch limit. The final excerpt includes the event date and the
+statement identifying the winning team, instead of historical background alone.
+However, the local Apple model still returned the exact insufficient-evidence
+abstention in the final live test, even with current date and explicit instructions
+to use post-training evidence. This is a retrieval improvement, NOT a successful
+end-to-end answer for that example. No event winner is hardcoded. Free-provider
+quality, lexical matching, excerpt truncation and model interpretation remain
+limitations. Recovery still runs only when initial search-result filtering finds
+no relevant candidates, not when all relevant candidates later fail to fetch.

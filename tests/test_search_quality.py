@@ -101,3 +101,65 @@ class SearchQualityTests(unittest.TestCase):
         self.assertIn('Current Person is the current president', selected)
         self.assertTrue(selected.startswith('Current Person is the current president'))
         self.assertLessEqual(len(selected), 1400)
+
+    def test_winner_queries_preserve_event_and_year(self):
+        self.assertEqual(search_query('who won the world cup in 2026?'), 'world cup 2026 winner')
+        self.assertEqual(search_query('Who won the Example Science Prize in 2024?'), 'Example Science Prize 2024 winner')
+        for title in ['South Korean won', 'WeWorld 2026', 'World news 2026', 'World Cup 2022 winner']:
+            self.assertEqual(relevance({'title': title}, 'who won the world cup in 2026?'), 0)
+        self.assertGreater(relevance({'title': '2026 FIFA World Cup', 'snippet': 'Final results'},
+                                     'who won the world cup in 2026?'), 0.3)
+
+    def test_general_topics_require_word_coverage(self):
+        for question, bad, good in [
+                ('James Webb telescope discoveries', 'James bond news', 'James Webb telescope discoveries'),
+                ('electric car battery recycling', 'car rental', 'Electric car battery recycling methods'),
+                ('Mars mission 2024', 'Mars mission 2020', 'Mars mission 2024')]:
+            self.assertEqual(relevance({'title': bad}, question), 0)
+            self.assertGreater(relevance({'title': good}, question), 0.3)
+
+    @patch.dict('os.environ', {'BRAVE_SEARCH_API_KEY': '', 'FM_WEB_WIKIPEDIA_FALLBACK': '1'})
+    @patch('fm_web.core.wikipedia_search')
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_unrelated_currency_triggers_event_recovery(self, get, search, recovery):
+        search.return_value = [dict(title='South Korean won', url='https://currency.test/won')]
+        recovery.return_value = [dict(title='2026 Example Cup', url='https://event.test/cup')]
+        get.return_value = ('https://event.test/cup', '2026 Example Cup was won by Team Alpha.', 'text/plain')
+        self.app.research('Who won the Example Cup in 2026?')
+        recovery.assert_called_once()
+        self.assertEqual(recovery.call_args.args[0], 'Example Cup 2026')
+        get.assert_called_once_with('https://event.test/cup')
+        self.assertNotIn('South Korean', self.model.respond.call_args.args[0])
+
+    @patch('fm_web.core.search')
+    @patch('fm_web.core.PublicWeb.get')
+    def test_good_search_title_does_not_make_unrelated_page_evidence(self, get, search):
+        search.return_value = [dict(title='2026 Example Cup', url='https://event.test/cup')]
+        get.return_value = ('https://event.test/cup', 'South Korean won currency exchange rates in 2026.', 'text/plain')
+        with self.assertRaises(UserError):
+            self.app.research('Who won the Example Cup in 2026?')
+        self.model.respond.assert_not_called()
+
+    def test_only_exact_abstention_is_exempt_from_citations(self):
+        from fm_web.core import Source
+        self.app.sources = [Source('https://event.test', 'Event', 'Some evidence', 'page excerpt', '')]
+        self.model.respond.return_value = 'Evidence is insufficient to answer this question.'
+        self.assertNotIn('Citation check failed', self.app.answer('Who won?'))
+        self.model.respond.return_value += ' Team Alpha won.'
+        self.assertIn('Citation check failed', self.app.answer('Who won?'))
+
+    def test_winner_excerpt_keeps_result_ahead_of_historical_overlap(self):
+        history = 'The previous 2022 Example Cup winner was Team Beta. Before 2026, Team Beta won repeatedly.\n' * 20
+        result = "Team Alpha's win earned its first Example Cup title."
+        selected = excerpt(history + result, 'Example Cup 2026 winner')
+        self.assertTrue(selected.startswith(result))
+
+    def test_winner_excerpt_includes_event_context_and_avoids_bibliography(self):
+        context = 'The final of the 2026 Example Cup was played on July 19 between Team Alpha and Team Beta in the national stadium.'
+        result = "Team Alpha's win earned the country its first Example Cup title."
+        bibliography = '↑ Other Cup winner won a prize. Archived 2026. Retrieved 2026.'
+        selected = excerpt(context + '\n' + result + '\n' + bibliography * 30, 'Example Cup 2026 winner')
+        self.assertIn(context, selected)
+        self.assertIn(result, selected)
+        self.assertTrue(selected.startswith(context))

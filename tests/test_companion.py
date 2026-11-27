@@ -101,7 +101,7 @@ class Tests(unittest.TestCase):
             dispatch(self.app, '/retry')
         get.assert_not_called()
         get.return_value = (url, 'refill €25', 'text/plain')
-        self.app.research('new gas query')
+        self.app.research('gas')
         get.assert_called_once()
         self.assertEqual(self.app.temporary, [])
 

@@ -285,7 +285,13 @@ notes**. These are encyclopedic sources, not primary scientific sources. The
 original question and requested answer style are preserved for the model; common
 formatting instructions are separated from the search query. For example,
 `What is a molecule? Give a clear definition using authoritative scientific sources.`
-searches for `molecule definition`.
+searches for `molecule definition`. Winner questions such as
+`Who won the Example Cup in 2026?` search for `Example Cup 2026 winner`;
+encyclopedic recovery searches the event name and year. Matching uses whole words,
+requires topic coverage, and treats explicit years as constraints. Multiword
+queries are checked against fetched page text as well as search results. Winner
+excerpts retain event context and favor outcome statements over historical text
+and bibliographic entries. These are lexical heuristics, not semantic verification.
 
 Set `FM_WEB_WIKIPEDIA_FALLBACK=0` to disable this recovery. It is not used with a
 Brave API key. The same domain/page blocks apply to Wikipedia and its API. This is
@@ -305,9 +311,12 @@ a specific primary source. The app never invents a successful search.
   Only public HTTP(S) HTML/plain-text pages are intended for `/read`; no login,
   browser automation, PDF rendering or CAPTCHA bypass is included.
 - If no readable, permitted evidence remains, no model answer is generated.
+  Even with relevant excerpts, the local model may incorrectly abstain. The live
+  2026 World Cup example still exhibits this limitation; see `VALIDATION.md`.
 - Citation checks validate number references, **not factual entailment**. A model
   can still misinterpret a page, omit citations, or hallucinate. Invalid/missing
-  references are prominently flagged. Links are evidence to inspect, not a claim
+  references are prominently flagged. The exact abstention `Evidence is insufficient
+  to answer this question.` needs no citation; additional claims still do. Links are evidence to inspect, not a claim
   that the answer has been independently fact-checked.
 - Web evidence and companion chat are bounded to reduce context usage. Web conversations
   are truncated; there is no persistent conversational memory or exact token-budget
