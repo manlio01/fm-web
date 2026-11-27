@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import argparse
+import http.client
+import os
+from pathlib import Path
+import sys
+
+from .core import Companion, Policy, UserError, clean
+
+HELP = """Commands:
+  /web QUESTION       Search the web and answer with sources
+  /read URL           Read a public HTML/text page and discuss it
+  /sources            Show the evidence used for the latest answer
+  /block DOMAIN|URL|N  Persistently block a domain, page, or source N's domain
+  /ignore URL|N       Ignore a page for this research, including /retry
+  /unblock DOMAIN|URL Remove an exact saved rule
+  /blocked            List persistent rules
+  /retry              Repeat the last research with current exclusions
+  /new                Clear conversation and temporary exclusions
+  /help               Show this help
+  /quit               Exit
+Ordinary messages discuss the current evidence; they do not trigger a search.
+Blocking/ignoring clears previous answers and evidence; use /retry to regenerate.
+"""
+
+
+def dispatch(app: Companion, line: str) -> str:
+    command, _, arg = line.strip().partition(" ")
+    arg = arg.strip()
+    if command == "/help":
+        return HELP
+    if command == "/sources":
+        return app.source_list()
+    if command == "/blocked":
+        return "\n".join(app.policy.blocked) or "No blocked sources."
+    if command == "/new":
+        app.invalidate()
+        app.temporary.clear()
+        app.last_query = ""
+        return "New conversation. Persistent blocks remain active."
+    if command in ("/block", "/ignore", "/unblock", "/web", "/read") and not arg:
+        raise UserError(f"{command} needs an argument. See /help.")
+    if command in ("/block", "/ignore"):
+        item = app.block(arg, temporary=command == "/ignore")
+        duration = "for this research" if command == "/ignore" else "persistently"
+        return f"Excluded {item} {duration}. Previous evidence and answers cleared. Use /retry."
+    if command == "/unblock":
+        item = app.policy.change(arg, False)
+        return f"Removed rule: {item}. Any broader domain block still applies."
+    if command == "/retry":
+        if not app.last_query:
+            raise UserError("No research to repeat.")
+        answer = app.research(app.last_query, retry=True, direct=app.last_kind == "read")
+    elif command in ("/web", "/read"):
+        answer = app.research(arg, direct=command == "/read")
+    elif command.startswith("/"):
+        raise UserError("Unknown command. Use /help.")
+    else:
+        answer = app.answer(line)
+    parts = [answer]
+    if app.sources:
+        parts.append("Sources (retrieved evidence; citations are not a factual guarantee):\n" + app.source_list())
+    if app.notices:
+        parts.append("Retrieval notes:\n" + "\n".join(app.notices))
+    return "\n\n".join(parts)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Web answers and source controls for Apple's local fm model.")
+    parser.add_argument("--config-dir", type=Path, default=Path(os.environ.get("FM_WEB_CONFIG_DIR", "~/.config/fm-web")).expanduser(),
+                        help="Source policy directory (default: ~/.config/fm-web)")
+    subs = parser.add_subparsers(dest="command")
+    subs.add_parser("chat", help="Start an interactive conversation")
+    for name, description in (("ask", "Search and answer"), ("read", "Read a URL"), ("block", "Persist a domain/page block"),
+                              ("unblock", "Remove a saved rule")):
+        p = subs.add_parser(name, help=description)
+        p.add_argument("text", nargs="+")
+    subs.add_parser("blocked", help="List saved rules")
+    args = parser.parse_args(argv)
+    try:
+        app = Companion(Policy(args.config_dir))
+        if args.command and args.command != "chat":
+            cmd = "web" if args.command == "ask" else args.command
+            print(clean(dispatch(app, "/" + cmd + " " + " ".join(getattr(args, "text", [])))))
+            return 0
+        print("fm-web 0.1 • local Apple model + explicit web research\n" + HELP)
+        print("Web queries go to Bing by default (DuckDuckGo/Brave are configurable). No chat history is saved.\n")
+        while True:
+            try:
+                line = input("you> ").strip()
+                if line in ("/quit", "/exit"):
+                    break
+                if not line:
+                    continue
+                if line.startswith(("/web ", "/read ", "/retry")):
+                    print("Retrieving sources and asking the local model…", flush=True)
+                print("\n" + clean(dispatch(app, line)) + "\n")
+            except (UserError, OSError, http.client.HTTPException) as exc:
+                print(f"Error: {clean(str(exc))}", file=sys.stderr)
+            except (EOFError, KeyboardInterrupt):
+                print("\nGoodbye.")
+                break
+        return 0
+    except (UserError, OSError, http.client.HTTPException) as exc:
+        print(f"Error: {clean(str(exc))}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

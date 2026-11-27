@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fm-web-companion"
+version = "0.1.0"
+description = "Web answers with sources and persistent source controls for Apple's fm CLI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+fm-web = "fm_web.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fm_web*"]
