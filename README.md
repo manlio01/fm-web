@@ -296,7 +296,7 @@ For supported English and Italian leadership questions such as `Who is the CEO o
 keeps the organization in focus (`OpenAI CEO`) and rejects generic CEO definitions.
 Entity-matching domains receive a ranking preference; this is a discovery heuristic,
 not proof of ownership or trustworthiness. The retriever can follow a few same-site
-About/Leadership/Structure links, within the shared eight-fetch budget and subject
+About/Leadership/Structure links, within the current retrieval phase's eight-fetch budget and subject
 to all source blocks. Only pages mentioning both the organization and role become
 evidence. Excerpt selection retains paragraph boundaries and prioritizes explicit
 current-office statements and short role/name fields over historical accounts. The behavior applies to other organizations and supported leadership
@@ -326,7 +326,8 @@ this takes precedence over the free providers. Obtain your own key from
 apply. The Brave integration has unit coverage but has not been tested with a
 live key in this prototype.
 
-When a free search returns results but none pass the relevance filter, the app
+When a free search fails, returns no relevant results, or exhausts its candidates
+without readable evidence, the app
 tries Wikipedia's public search API and **reports that recovery in Retrieval
 notes**. These are encyclopedic sources, not primary scientific sources. The
 original question and requested answer style are preserved for the model; common
@@ -340,6 +341,22 @@ queries are checked against fetched page text as well as search results. Winner
 excerpts retain event context and favor outcome statements over historical text
 and bibliographic entries. These are lexical heuristics, not semantic verification.
 
+For public-office questions, supported roles include president, prime minister,
+chancellor, king/queen/monarch, head of state/government and several ministerial
+roles. Queries place the country first; recovery searches for the office title.
+Exact office titles rank above lists, and titles about different offices, deputies
+or spouses are excluded when inappropriate. Current-holder statements and
+incumbent fields retain their nearby names and dates. These are bounded English
+query patterns, not support for every possible office or phrasing.
+
+For `Where was PERSON born?`, retrieval focuses on `PERSON birthplace`; Wikipedia
+recovery searches the quoted person's name. Biography candidates must identify
+that person in their title or URL, rather than only mentioning them in a snippet.
+Excerpts favor birth statements and preserve infobox labels with their values.
+Name ambiguity, alternate names, translated titles and ambiguous page subjects
+can still cause misses or incorrect interpretation. No person's name, birthplace
+or officeholder answer is hardcoded.
+
 Set `FM_WEB_WIKIPEDIA_FALLBACK=0` to disable this recovery. It is not used with a
 Brave API key. The same domain/page blocks apply to Wikipedia and its API. This is
 a limited recovery path, not a general replacement for a reliable search API;
@@ -348,8 +365,10 @@ a specific primary source. The app never invents a successful search.
 
 ## Evidence quality and limitations
 
-- Reads up to three evidence pages with at most eight page-fetch attempts, including
-  same-site leadership discovery. A simple lexical
+- Reads up to three evidence pages with up to eight page-fetch attempts in the
+  initial phase, including same-site leadership discovery. If no evidence is
+  available, optional Wikipedia recovery gets up to eight additional attempts
+  (sixteen total maximum). A simple lexical
   relevance filter removes clearly unrelated search results; it can miss relevant
   pages using different vocabulary or languages.
 - Uses bounded **page excerpts**, not complete page contents. Search snippets help
@@ -362,7 +381,8 @@ a specific primary source. The app never invents a successful search.
   2026 World Cup example still exhibits this limitation; see `VALIDATION.md`.
 - Citation checks validate number references, **not factual entailment**. A model
   can still misinterpret a page, omit citations, or hallucinate. Invalid/missing
-  references are prominently flagged. The exact abstention `Evidence is insufficient
+  references are prominently flagged. Grouped numeric citations such as `[1, 2]`
+  are normalized to `[1][2]` and each source number is checked. The exact abstention `Evidence is insufficient
   to answer this question.` needs no citation; additional claims still do. Links are evidence to inspect, not a claim
   that the answer has been independently fact-checked.
 - Web evidence and companion chat are bounded to reduce context usage. Web conversations

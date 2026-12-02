@@ -11,6 +11,9 @@ from fm_web.core import (Companion, Policy, PublicWeb, relevance, search_query,
 
 class SearchQualityTests(unittest.TestCase):
     def setUp(self):
+        recovery = patch('fm_web.core.wikipedia_search', return_value=[])
+        recovery.start()
+        self.addCleanup(recovery.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.policy = Policy(Path(self.tmp.name))

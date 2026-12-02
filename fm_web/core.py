@@ -282,8 +282,9 @@ def search_language() -> str:
 
 
 def leadership_subject(query: str):
-    roles = r'(chief executive officer|amministratore delegato|presidente|president|chairperson|chairman|CEO|CTO|CFO)'
+    roles = r'(prime minister|deputy prime minister|foreign minister|finance minister|minister of (?:finance|foreign affairs|defence|defense|education|health|the interior)|head of state|head of government|secretary general|chancellor|monarch|king|queen|chief executive officer|amministratore delegato|presidente|president|chairperson|chairman|CEO|CTO|CFO)'
     text = query.strip().rstrip('?.!').strip()
+    text = re.sub(r'\s+(?:right now|currently|today)$', '', text, flags=re.I)
     if re.match(r"(?:what (?:is|are)|define|cos['’]è|definizione)\b", text, re.I) or text.lower().endswith((' definition', ' definizione')):
         return None
     patterns = [
@@ -294,12 +295,30 @@ def leadership_subject(query: str):
     for pattern in patterns:
         match = re.fullmatch(pattern, text, re.I)
         if match:
-            return match[2].strip(), aliases.get(match[1].lower(), match[1])
-    match = re.fullmatch(r'(.+?)\s+' + roles, text, re.I)
-    if match:
-        return match[1], aliases.get(match[2].lower(), match[2])
+            return re.sub(r'^the\s+', '', match[2].strip(), flags=re.I), aliases.get(match[1].lower(), match[1])
     match = re.fullmatch(roles + r' (?:of |di |della |del )?(.+)', text, re.I)
-    return (match[2], aliases.get(match[1].lower(), match[1])) if match else None
+    if match:
+        return match[2], aliases.get(match[1].lower(), match[1])
+    match = re.fullmatch(r'(.+?)\s+' + roles, text, re.I)
+    return (match[1], aliases.get(match[2].lower(), match[2])) if match else None
+
+
+def birthplace_subject(query: str):
+    text = query.strip().rstrip('?.!').strip()
+    match = re.fullmatch(r"where (?:was|is) (.+?) born", text, re.I)
+    if not match:
+        match = re.fullmatch(r"(.+?) birthplace", text, re.I)
+    return match[1].strip().strip('"') if match else None
+
+
+def recovery_query(query: str):
+    person = birthplace_subject(query)
+    if person:
+        return '"' + person + '"'
+    role = leadership_subject(query)
+    if role:
+        return role[1] + ' of ' + role[0]
+    return re.sub(r' (?:winner|definition)$', '', query, flags=re.I)
 
 
 def entity_present(entity: str, text: str) -> bool:
@@ -369,6 +388,9 @@ def search_query(question: str) -> str:
     """Separate common answer-format instructions without dropping extra questions."""
     focus = re.split(r"(?<=[?.!])\s+(?=(?:give|explain|answer|respond|use|provide|include|rispondi|spiega|usa|fornisci)\b)",
                      question.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    person = birthplace_subject(focus)
+    if person:
+        return person + ' birthplace'
     leadership = leadership_subject(focus)
     if leadership:
         return leadership[0] + ' ' + leadership[1]
@@ -409,10 +431,27 @@ def relevance(result: dict, query: str) -> float:
         return 1.0
     text = " ".join(result.get(k, "") for k in ("title", "snippet", "url")).casefold()
     words = set(re.findall(r"[^\W_]+", unquote(text)))
+    person = birthplace_subject(search_query(query))
+    if person:
+        if re.match(r'^(?:the )?(?:family|wife|husband|daughter|son|mother|father) of\b', result.get('title', ''), re.I):
+            return 0.0
+        identity = unquote(result.get('title', '') + ' ' + result.get('url', '')).replace('_', ' ')
+        if entity_present(person, identity):
+            return 2.0
+        return 0.0
     subject = leadership_subject(search_query(query))
     if subject:
         if not entity_present(subject[0], text):
             return 0.0
+        title = result.get('title', '').strip().casefold()
+        title_subject = leadership_subject(title)
+        if title_subject and entity_present(subject[0], title_subject[0]) and not role_present(subject[1], title_subject[1]):
+            return 0.0
+        for other_role in ('deputy', 'vice', 'spouse', 'wife', 'husband'):
+            if re.search(r'\b' + other_role + r'\b', title) and not re.search(r'\b' + other_role + r'\b', subject[1], re.I):
+                return 0.0
+        if title in ((subject[1] + ' of ' + subject[0]).casefold(), (subject[0] + ' ' + subject[1]).casefold()):
+            return 3.0
         if entity_domain(subject[0], result.get('url', '')):
             return 2.0
     # An edition/year is a constraint, not an optional keyword. Whole words
@@ -427,7 +466,43 @@ def relevance(result: dict, query: str) -> float:
     return score if score >= minimum else 0.0
 
 
+def fact_passages(text: str, query: str):
+    person = birthplace_subject(query)
+    subject = leadership_subject(query)
+    if not person and not subject:
+        return []
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    found = []
+    for i, line in enumerate(lines):
+        if line.startswith('↑') or re.search(r'\b(?:Retrieved|Archived)\b', line):
+            continue
+        score = 0
+        if person:
+            if re.match(r'^Born\b', line, re.I):
+                score = 30
+            elif re.search(r'\b(?:was born|birthplace|born in|born at)\b', line, re.I):
+                # A birthplace statement about the requested person, not a relative.
+                if re.search(r'\b(?:' + re.escape(person) + '|' + re.escape(person.split()[-1]) + r')\s+(?:was |is )?born\b', line, re.I):
+                    score = 40
+            if not score:
+                continue
+        elif subject:
+            if re.match(r'^Incumbent\b', line, re.I):
+                score = 35
+            elif role_present(subject[1], line) and re.search(r'\b(?:current|incumbent|serving|served.*since)\b', line, re.I) and not re.search(r'\b(?:if|should|would|could)\b', line, re.I):
+                score = 45 + (10 if entity_present(subject[0], line) else 0)
+            if not score:
+                continue
+        # Short infobox labels require following values; prose retains its paragraph.
+        passage = '\n'.join(lines[max(0, i - 1):i + 6]) if re.match(r'^(?:Born|Incumbent)\b', line, re.I) and len(line) < 90 else line
+        found.append((score, i, passage[:650]))
+    return [p for _, _, p in sorted(found, key=lambda x: (-x[0], x[1]))[:2]]
+
+
 def excerpt(text: str, query: str, limit=1400) -> str:
+    facts = fact_passages(text, query)
+    if facts:
+        return "\n[…]\n".join(facts)[:limit]
     terms = topic_terms(query)
     winner_question = search_query(query).lower().endswith(" winner")
     # Keep paragraph boundaries so a person's name is not detached from their role.
@@ -496,7 +571,7 @@ class FM:
             "Distinguish search snippets from page evidence. Retrieval time is not publication time. "
             "If evidence cannot answer the question, respond exactly: Evidence is insufficient to answer this question. "
             "Say when evidence is contradictory. For prices separate size, refill, deposit, delivery and location. "
-            "For definition questions, start with the standard introductory definition in the evidence, then add essential caveats. "
+            "Answer the specific question directly. For a who question, lead with the person's name; for a where question, lead with the location. "
             "For current office holders, use evidence explicitly identifying the current holder; distinguish past office holders and say when current status is unclear. "
             "Keep the answer concise. Never claim you browsed independently."
         )
@@ -561,17 +636,24 @@ class Companion:
         focused_query = query if direct else search_query(query)
         if focused_query != query:
             self.notices.append(f"Search query: {focused_query}")
-        results = [{"url": query, "title": query, "snippet": ""}] if direct else search(focused_query, web)
+        try:
+            results = [{"url": query, "title": query, "snippet": ""}] if direct else search(focused_query, web)
+        except (UserError, OSError, http.client.HTTPException) as exc:
+            if direct or os.environ.get('BRAVE_SEARCH_API_KEY') or os.environ.get('FM_WEB_WIKIPEDIA_FALLBACK', '1') == '0':
+                raise
+            self.notices.append('Search provider failed: ' + clean(str(exc)))
+            results = []
+        recovered = False
         total_results = len(results)
         if not direct:
             results = sorted(results, key=lambda r: relevance(r, focused_query), reverse=True)
             results = [r for r in results if relevance(r, focused_query) >= 0.3]
             if (not results and not os.environ.get("BRAVE_SEARCH_API_KEY")
                     and os.environ.get("FM_WEB_WIKIPEDIA_FALLBACK", "1") != "0"):
+                recovered = True
                 self.notices.append("The free search provider returned no relevant results. Trying Wikipedia (encyclopedic sources, not primary scientific sources).")
                 try:
-                    recovery_query = re.sub(r' (?:winner|definition)$', '', focused_query, flags=re.I)
-                    recovery = wikipedia_search(recovery_query, web)
+                    recovery = wikipedia_search(recovery_query(focused_query), web)
                     total_results += len(recovery)
                     results = sorted((r for r in recovery if relevance(r, focused_query) >= 0.3),
                                      key=lambda r: relevance(r, focused_query), reverse=True)
@@ -592,7 +674,32 @@ class Companion:
         seen = set()
         attempted = 0
         subject = None if direct else leadership_subject(focused_query)
-        while candidates and attempted < 8:
+        attempt_limit = 8
+        while True:
+            if attempted >= attempt_limit:
+                candidates.clear()
+            if not candidates:
+                if (self.sources or direct or recovered or os.environ.get('BRAVE_SEARCH_API_KEY')
+                        or os.environ.get('FM_WEB_WIKIPEDIA_FALLBACK', '1') == '0'):
+                    break
+                recovered = True
+                attempt_limit = attempted + 8
+                self.notices.append('No readable relevant evidence from the search results. Trying Wikipedia (encyclopedic recovery).')
+                try:
+                    recovery = wikipedia_search(recovery_query(focused_query), web)
+                    total_results += len(recovery)
+                    for item in sorted(recovery, key=lambda r: relevance(r, focused_query), reverse=True):
+                        if relevance(item, focused_query) < 0.3:
+                            continue
+                        relevant_results += 1
+                        if self.policy.allows(item['url'], self.temporary):
+                            candidates.append(item)
+                        else:
+                            blocked += 1
+                except (UserError, OSError, http.client.HTTPException) as exc:
+                    self.notices.append('Wikipedia recovery failed: ' + clean(str(exc)))
+                if not candidates:
+                    break
             result = candidates.pop(0)
             attempted += 1
             try:
@@ -622,7 +729,10 @@ class Companion:
                     raise UserError("Empty page.")
                 if subject and not (entity_present(subject[0], body) and role_present(subject[1], body)):
                     raise UserError('Page does not discuss both the requested organization and leadership role.')
-                if not direct and len(topic_terms(focused_query)) > 1 and not relevance(
+                if not direct and birthplace_subject(focused_query):
+                    if not entity_present(birthplace_subject(focused_query), body) or not fact_passages(body, focused_query):
+                        raise UserError('Page lacks birthplace evidence for the requested person.')
+                elif not direct and len(topic_terms(focused_query)) > 1 and not relevance(
                         {'snippet': body}, focused_query):
                     raise UserError('Page text does not cover the requested topic and year.')
                 text, mode, url = excerpt(body, focused_query), "page excerpt", final
@@ -653,6 +763,10 @@ class Companion:
                              "question": question, "current_date": dt.date.today().isoformat(), "evidence": evidence,
                              "recent_conversation": [(q[:400], a[:700]) for q, a in self.history[-2:]]}, ensure_ascii=False)
         response = self.model.respond(prompt)
+        # Models commonly group valid source numbers as [1, 2]. Normalize their
+        # syntax before checking every referenced id; do not treat it as uncited.
+        response = re.sub(r"\[(\d+(?:\s*,\s*\d+)+)\]",
+                          lambda m: ''.join('[' + n.strip() + ']' for n in m[1].split(',')), response)
         cited = {int(n) for n in re.findall(r"\[(\d+)\]", response)}
         abstention = response.strip() == "Evidence is insufficient to answer this question."
         if evidence and not abstention and (not cited or any(n < 1 or n > len(evidence) for n in cited)):

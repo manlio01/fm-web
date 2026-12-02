@@ -205,3 +205,32 @@ language was preserved as en and 4,815 links were retained. No full HTML string
 was returned or written to disk. This confirms that the page formerly rejected
 at 1.5 MB is now readable; it does not establish answer quality for any question.
 The 1,400-character evidence excerpt budget is unchanged.
+
+## 0.3.6 — public offices and birthplaces
+
+107 regression tests pass. New coverage checks public-role query plans, exclusion
+of relatives/different people and different offices, incumbent/birth infobox
+context, birth statements about a person rather than their parent, conditional
+versus current-office statements, recovery after fetch/provider failures, recovery
+budget after eight failed fetches, retained source blocks, and grouped citations
+including invalid source numbers. Answers are not hardcoded in production code;
+unit fixtures use fictional people/countries.
+
+Baseline live tests of Canada's prime minister, France's president, Marie Curie's
+birthplace and Alan Turing's birthplace all failed to produce a usable answer:
+insufficient evidence, no readable sources, or a wrong birthplace inferred from
+a relative's biography. After the changes, all four returned a named answer with
+citations matching the retrieved passages. Four additional live questions tested
+the UK king, Italy's president, Ada Lovelace's birthplace and Nelson Mandela's
+birthplace; all also returned answers supported by their retrieved passages.
+A repeat eight-question run returned cited answers without citation-check warnings.
+The final title-parser correction was then covered by the complete regression
+suite; it distinguishes a prime minister's page from a president's page.
+
+Live sources were principally Wikipedia, including office and biography pages.
+These are observed retrieval/model outcomes, not independent fact-checking or a
+broad accuracy benchmark. Alternate names, ambiguous people, stale pages, unseen
+role phrasings and model variability remain limitations. Recovery remains opt-out
+and disabled when a Brave API key is configured. It now also handles empty/error
+responses and readable-evidence failures, with eight additional fetch attempts
+(maximum sixteen total). Model weights and ordinary-chat routing are unchanged.
