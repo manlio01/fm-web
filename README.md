@@ -147,6 +147,53 @@ comments while working. Ordinary chat forwards Apple's streamed answer text; web
 through `fm respond`. Token counts displayed by `fm chat` are not authoritative. Closing/cancelling a client does not immediately cancel an
 already running model call; it may finish before the next request is handled.
 
+## Deleting saved sessions
+
+Inside native `fm chat` with fm-web, send one command per message:
+
+```text
+sessions: delete others
+```
+
+This previews deletion of saved Apple sessions except those associated with this
+provider connection. All copies saved during the same connection are protected;
+the provider does not receive Apple's exact active-session filename. This does
+not affect your Codex conversations or fm-web source rules.
+
+To include the active connection's saved sessions in the preview:
+
+```text
+sessions: delete all
+```
+
+Each preview lists the filenames and provides a random confirmation token. Send
+`sessions: confirm TOKEN` using that token to **permanently delete** the listed
+files, or `sessions: cancel` to cancel. No files are deleted by the preview.
+New files created after the preview are not included. Changes to other session
+files invalidate the preview; autosaves of this connection are allowed for
+`delete all`. Unknown formats and symlinks are skipped and counted. The operations
+only inspect JSON session files directly inside `~/.fm/sessions/`.
+
+**An open Apple chat may save itself again after deletion**, including when the
+confirmation response arrives. To remove all saved sessions without that happening,
+close every `fm chat` with `/quit`, then run from the project directory (or an
+environment where this package is installed):
+
+```sh
+python3 -m fm_web sessions delete-all
+```
+
+That command only previews. To perform the deletion:
+
+```sh
+python3 -m fm_web sessions delete-all --yes
+```
+
+The `--yes` command takes a fresh snapshot; it deletes the eligible files present
+when it runs. The installed `fm-web` entry point accepts the same arguments.
+The legacy standalone chat does not support `sessions:`; use this terminal command
+or the native provider interface.
+
 ## Can I enable this inside an already running `fm chat`?
 
 In the tested Apple CLI, `/model` lists only `system` and `pcc`. Switching to

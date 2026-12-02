@@ -77,6 +77,9 @@ def main(argv=None):
                         help="Source policy directory (default: ~/.config/fm-web)")
     subs = parser.add_subparsers(dest="command")
     subs.add_parser("chat", help="Start an interactive conversation")
+    sessions = subs.add_parser('sessions', help="Delete saved Apple fm sessions")
+    sessions.add_argument('action', choices=['delete-all'])
+    sessions.add_argument('--yes', action='store_true', help='Permanently delete all saved sessions; default is preview only')
     for name, description in (("ask", "Search and answer"), ("read", "Read a URL"), ("block", "Persist a domain/page block"),
                               ("unblock", "Remove a saved rule")):
         p = subs.add_parser(name, help=description)
@@ -90,6 +93,18 @@ def main(argv=None):
         p.add_argument('--bin-dir', type=Path, default=Path('~/.local/bin').expanduser())
     args = parser.parse_args(argv)
     try:
+        if args.command == 'sessions':
+            from .sessions import Sessions
+            manager = Sessions()
+            preview = manager.handle('delete all')
+            if args.yes and manager.pending:
+                print(manager.handle('confirm ' + manager.pending[0]))
+            elif manager.pending:
+                print(preview.split('\nTo confirm,')[0])
+                print('Preview only. Close all fm chats, then run python3 -m fm_web sessions delete-all --yes to delete.')
+            else:
+                print(preview)
+            return 0
         if args.command in ('install-wrapper', 'uninstall-wrapper'):
             from .wrapper import install, uninstall
             path = (install if args.command == 'install-wrapper' else uninstall)(args.bin_dir)

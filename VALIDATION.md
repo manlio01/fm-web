@@ -164,3 +164,27 @@ end-to-end answer for that example. No event winner is hardcoded. Free-provider
 quality, lexical matching, excerpt truncation and model interpretation remain
 limitations. Recovery still runs only when initial search-result filtering finds
 no relevant candidates, not when all relevant candidates later fail to fetch.
+
+## 0.3.4 — explicit saved-session deletion
+
+84 tests pass, including 13 new session-management regressions. All destructive
+tests use temporary directories. Coverage includes preserving active-connection
+copies, explicit confirmation, cancellation, invalid tokens, changed files,
+active-chat autosaves, newly created files, symlinks, unknown formats, native
+system sessions without a provider, CLI preview/--yes, conversation reset, and
+keeping session commands out of ordinary model input.
+
+A live native `fm chat --ax-screen-reader` check exercised `sessions: delete others`
+and `sessions: cancel`. The first preview preceded the new chat's initial save;
+the next preview correctly preserved that saved active session. Cancellation
+reported no files deleted. No real saved sessions were deleted. The live test
+itself creates a saved test conversation through Apple's normal autosave.
+
+Deletion is permanent after confirmation. The active connection URL is used to
+protect all saved copies from that connection, because Apple's provider requests
+do not expose the active filename. `delete all` cannot prevent an open Apple chat
+from saving itself again; the terminal `sessions delete-all --yes` command is
+provided for use after closing all fm chats. Changes to other previewed files
+abort deletion before any removal; filesystem errors during removal may leave a
+partial deletion, reported with a count. Source policies and Codex chats are not
+targeted. No cloud API or model is involved in session management.

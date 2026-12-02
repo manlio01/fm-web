@@ -21,12 +21,13 @@ import time
 import uuid
 
 from .core import Companion, Policy, UserError, clean
+from .sessions import Sessions
 
 def native_commands(text):
     return re.sub(r"(?<!\S)/(web|read|sources|block|ignore|unblock|blocked|retry|new|help)\b", r"\1:", text)
 
 
-COMMANDS = {'web', 'read', 'sources', 'block', 'ignore', 'unblock', 'blocked', 'retry', 'new', 'help'}
+COMMANDS = {'web', 'read', 'sources', 'block', 'ignore', 'unblock', 'blocked', 'retry', 'new', 'help', 'sessions'}
 PROVIDER_HELP = """fm-web provider • commands for native fm chat:
 web: QUESTION — search and answer with sources
 read: URL — read a page
@@ -37,6 +38,7 @@ retry: — repeat research with exclusions
 blocked: — list saved rules
 unblock: DOMAIN|URL — remove a rule
 new: — clear the provider conversation
+sessions: — manage saved Apple chat sessions
 help: — show these commands
 Send ONE command per message; wait for the answer before sending the next.
 Ordinary messages use Apple chat without web evidence. Use web: for each new web question.
@@ -61,6 +63,7 @@ class Conversation:
         self.lock = threading.Lock()
         self.chat_backend = chat_backend
         self.reset_user_count = 0
+        self.sessions = Sessions()
 
     def respond(self, payload, on_delta=None):
         from .cli import dispatch
@@ -80,6 +83,7 @@ class Conversation:
             if fingerprints[:-1] != self.user_fingerprints:
                 self.app = Companion(Policy(self.directory), self.app.model)
                 self.reset_user_count = 0
+                self.sessions.pending = None
                 # Resumed transcripts must not replay evidence from old research.
                 for index, text in enumerate(users[:-1], 1):
                     if text.partition(':')[0].lower() in {'web', 'read', 'block', 'ignore', 'new', 'retry'}:
@@ -100,6 +104,8 @@ class Conversation:
                 if command in {'web', 'read', 'block', 'ignore', 'new', 'retry'}:
                     self.reset_user_count = len(users)
             try:
+                if is_command and command == 'sessions':
+                    return self.sessions.handle(argument)
                 if self.chat_backend is not None and not is_command:
                     kept = []
                     user_number = 0
@@ -129,6 +135,7 @@ class ProviderServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.conversation = Conversation(directory, model, chat_backend)
         super().__init__(('127.0.0.1', port), Handler)
+        self.conversation.sessions.active_provider = self.base_url
 
     @property
     def base_url(self):
