@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from fm_web.core import (Policy, Companion, Source, PublicWeb, UserError,
                          matches, normalize_url, PageText, SearchHTML, FM, search, relevance, search_query, excerpt)
@@ -82,7 +82,7 @@ class Tests(unittest.TestCase):
                                dict(url='https://allowed.test/gas', title='Good')]
         get.return_value = ('https://allowed.test/gas', '<p>Refill €25</p>', 'text/html')
         answer = self.app.research('gas price')
-        get.assert_called_once_with('https://allowed.test/gas')
+        get.assert_called_once_with('https://allowed.test/gas', html_parser=ANY)
         self.assertEqual(self.app.sources[0].url, 'https://allowed.test/gas')
         self.assertIn('[1]', answer)
         prompt = json.loads(self.model.respond.call_args.args[0])
@@ -192,7 +192,7 @@ class Tests(unittest.TestCase):
         search.return_value.append(dict(url='https://allowed.test/gas', title='gas'))
         get.return_value = ('https://allowed.test/gas', 'Refill price €25', 'text/plain')
         self.app.research('gas')
-        get.assert_called_once_with('https://allowed.test/gas')
+        get.assert_called_once_with('https://allowed.test/gas', html_parser=ANY)
 
     @patch('fm_web.core.search')
     @patch('fm_web.core.PublicWeb.get')

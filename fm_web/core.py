@@ -1,6 +1,7 @@
 """Source policy, bounded public-web retrieval and local model orchestration."""
 from __future__ import annotations
 
+import codecs
 import datetime as dt
 import http.client
 import ipaddress
@@ -113,7 +114,7 @@ class PublicWeb:
     def __init__(self, policy: Policy, temporary=()):
         self.policy, self.temporary = policy, temporary
 
-    def get(self, url: str, headers=None) -> tuple[str, str, str]:
+    def get(self, url: str, headers=None, *, html_parser=None) -> tuple[str, str, str]:
         for _ in range(6):
             url = normalize_url(url)
             if not self.policy.allows(url, self.temporary):
@@ -152,24 +153,52 @@ class PublicWeb:
                 kind = res.getheader("Content-Type", "").lower()
                 if not any(x in kind for x in ("text/html", "text/plain", "application/json", "application/xhtml", "application/rss+xml", "text/xml", "application/xml")):
                     raise UserError("Only HTML, plain text and JSON pages are supported.")
-                raw = res.read(1_500_001)
-                if len(raw) > 1_500_000:
-                    raise UserError("Page exceeds the 1.5 MB limit.")
-                charset = re.search(r"charset=([\w-]+)", kind)
-                try:
-                    body = raw.decode(charset[1] if charset else "utf-8", errors="replace")
-                except LookupError:
-                    body = raw.decode("utf-8", errors="replace")
-                return url, clean(body), kind
+                body = read_web_body(res, kind, html_parser)
+                return url, body, kind
             finally:
                 conn.close()
                 sock.close()
         raise UserError("Too many redirects.")
 
 
+MAX_RESPONSE_BYTES = 1_500_000
+MAX_HTML_DOWNLOAD_BYTES = 10_000_000
+MAX_PAGE_TEXT_BYTES = 1_500_000
+
+
+def read_web_body(response, kind, html_parser=None):
+    """Stream evidence HTML into a text parser; API/search responses stay raw."""
+    charset = re.search(r"charset=[\"']?([\w-]+)", kind)
+    encoding = charset[1] if charset else 'utf-8'
+    try:
+        decoder = codecs.getincrementaldecoder(encoding)(errors='replace')
+    except LookupError:
+        decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    if html_parser is None or 'html' not in kind:
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise UserError('Response exceeds the 1.5 MB raw-data limit (non-HTML page or search/API response).')
+        return clean(decoder.decode(raw, final=True))
+    html_parser.download_bytes = 0
+    while True:
+        chunk = response.read(min(65_536, MAX_HTML_DOWNLOAD_BYTES + 1 - html_parser.download_bytes))
+        if not chunk:
+            break
+        html_parser.download_bytes += len(chunk)
+        if html_parser.download_bytes > MAX_HTML_DOWNLOAD_BYTES:
+            raise UserError('HTML download exceeds the 10 MB limit before text extraction completed.')
+        html_parser.feed(decoder.decode(chunk))
+    html_parser.feed(decoder.decode(b'', final=True))
+    html_parser.close()
+    return ''  # Parsed incrementally; do not retain another full HTML copy.
+
+
 class PageText(HTMLParser):
-    def __init__(self):
+    def __init__(self, max_text_bytes=MAX_PAGE_TEXT_BYTES):
         super().__init__(convert_charrefs=True)
+        self.max_text_bytes = max_text_bytes
+        self.text_bytes = 0
+        self.download_bytes = 0
         self.hidden = 0
         self.parts = []
         self.links = []
@@ -179,20 +208,30 @@ class PageText(HTMLParser):
         attributes = dict(attrs)
         if tag == 'html':
             self.language = attributes.get('lang', '').lower().split('-')[0]
-        if tag == 'a' and attributes.get('href'):
-            self.links.append(attributes['href'])
+        if tag == 'a' and attributes.get('href') and len(self.links) < 10_000:
+            if len(attributes['href']) <= 8192:
+                self.links.append(attributes['href'])
         if tag in ("script", "style", "noscript", "svg"):
             self.hidden += 1
         if tag in ("p", "div", "br", "li", "h1", "h2", "h3", "tr"):
-            self.parts.append("\n")
+            if not self.hidden:
+                self.append_text("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "noscript", "svg") and self.hidden:
             self.hidden -= 1
+        if tag in ("p", "div", "li", "h1", "h2", "h3", "tr") and not self.hidden:
+            self.append_text("\n")
+
+    def append_text(self, text):
+        self.text_bytes += len(text.encode('utf-8'))
+        if self.text_bytes > self.max_text_bytes:
+            raise UserError('Extracted page text exceeds the 1.5 MB UTF-8 limit.')
+        self.parts.append(text)
 
     def handle_data(self, data):
         if not self.hidden:
-            self.parts.append(data + " ")
+            self.append_text(re.sub(r"\s+", " ", data))
 
     def text(self):
         return "\n".join(" ".join(x.split()) for x in "".join(self.parts).splitlines() if x.strip())
@@ -560,20 +599,25 @@ class Companion:
                 url = normalize_url(result["url"])
                 if not self.policy.allows(url, self.temporary) or url in seen:
                     continue
-                final, body, kind = web.get(url)
+                parser = PageText()
+                final, body, kind = web.get(url, html_parser=parser)
                 if final in seen:
                     continue
                 seen.update((url, final))
-                parser = PageText()
                 if "html" in kind:
-                    parser.feed(body)
+                    if body:  # Also supports callers returning a buffered HTML response.
+                        parser.feed(body)
+                        parser.close()
                     if not direct and parser.language and parser.language != search_language():
                         raise UserError(f"Page language {parser.language} does not match search language {search_language()}.")
                     if subject and entity_domain(subject[0], final):
                         discoveries = [dict(url=u, title='Company information: ' + urlsplit(u).path, snippet='')
                                        for u in leadership_links(final, parser.links) if u not in seen]
                         candidates[0:0] = discoveries
-                    body = parser.text()
+                    body = clean(parser.text())
+                    if parser.download_bytes:
+                        self.notices.append(f"HTML converted to text: {parser.download_bytes:,} downloaded bytes → "
+                                            f"{len(body.encode('utf-8')):,} text bytes ({clean(final)}).")
                 if not body.strip():
                     raise UserError("Empty page.")
                 if subject and not (entity_present(subject[0], body) and role_present(subject[1], body)):

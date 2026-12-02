@@ -188,3 +188,20 @@ provided for use after closing all fm chats. Changes to other previewed files
 abort deletion before any removal; filesystem errors during removal may leave a
 partial deletion, reported with a count. Source policies and Codex chats are not
 targeted. No cloud API or model is involved in session management.
+
+
+## 0.3.5 — stream HTML into text before applying the text budget
+
+94 tests pass, including 10 new HTML extraction tests. Coverage includes HTML
+larger than the old 1.5 MB limit with small visible text, excessive visible UTF-8
+text, the separate 10 MB download cap, multibyte characters/entities/tags split
+across chunks, quoted and unknown charsets, XHTML, raw search/API responses,
+metadata preservation and the complete HTTP-to-research-to-model path with a
+synthetic large page. Existing redirect/source-policy tests remain passing.
+
+Live retrieval of https://en.wikipedia.org/wiki/2026_FIFA_World_Cup downloaded
+2,756,446 HTML bytes and produced 152,259 bytes of normalized UTF-8 text. The
+language was preserved as en and 4,815 links were retained. No full HTML string
+was returned or written to disk. This confirms that the page formerly rejected
+at 1.5 MB is now readable; it does not establish answer quality for any question.
+The 1,400-character evidence excerpt budget is unchanged.

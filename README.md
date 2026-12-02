@@ -384,7 +384,21 @@ output or command history independently of this application.
 The fetcher rejects credentials in URLs, non-HTTP schemes, nonstandard ports,
 private/loopback addresses and redirects to blocked destinations. Each connection
 is pinned to a checked public IP; TLS still validates the original hostname.
-Responses are bounded to 1.5 MB. Website text is treated as untrusted model input;
+Evidence HTML is decoded and converted to text incrementally in 64 KiB chunks.
+HTML downloads have a separate 10 MB ceiling; retained extracted text has a
+1.5 MB UTF-8 budget (including intermediate formatting separators). Scripts,
+styles, SVG and noscript content are discarded, and whitespace is normalized.
+The final text size can be slightly smaller after formatting cleanup. Retrieval
+notes report downloaded HTML bytes and final text bytes. Large markup can therefore
+be accepted when its useful text fits. Exceeding either limit rejects the page;
+partial downloads are not used as evidence. Non-HTML and search/API responses
+retain their 1.5 MB raw-data limit. All sizes use decimal MB.
+
+This extraction happens in memory, without HTML files or a disk cache. It does not
+execute JavaScript or guarantee that menus and other boilerplate are removed.
+Links and page language remain available to source discovery and filtering.
+The model still receives selected excerpts of at most 1,400 characters per source,
+not the entire extracted page. Website text is treated as untrusted model input;
 this reduces exposure but is not a proof against prompt injection.
 
 Configuration writes are atomic. Run only one instance while editing source

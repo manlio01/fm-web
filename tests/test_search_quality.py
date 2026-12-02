@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 from urllib.parse import urlsplit, parse_qs
 
 from fm_web.core import (Companion, Policy, PublicWeb, relevance, search_query,
@@ -129,7 +129,7 @@ class SearchQualityTests(unittest.TestCase):
         self.app.research('Who won the Example Cup in 2026?')
         recovery.assert_called_once()
         self.assertEqual(recovery.call_args.args[0], 'Example Cup 2026')
-        get.assert_called_once_with('https://event.test/cup')
+        get.assert_called_once_with('https://event.test/cup', html_parser=ANY)
         self.assertNotIn('South Korean', self.model.respond.call_args.args[0])
 
     @patch('fm_web.core.search')
